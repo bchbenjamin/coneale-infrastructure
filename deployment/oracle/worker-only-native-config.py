@@ -12,7 +12,7 @@ import yaml
 SAFE = ("todo", "memory", "session_search", "clarify", "personal_ai")
 BLOCKED = ("terminal", "file", "browser", "computer_use", "code_execution",
            "project", "skills_hub", "delegation", "kanban", "cronjob",
-           "connections", "desktop_ui", "web", "search")
+           "connections", "desktop_ui", "web", "search", "browser_vault")
 PLATFORMS = ("cli", "telegram", "discord", "whatsapp", "slack", "signal",
              "qqbot", "teams", "google_chat", "api_server", "api-server",
              "acp", "cron", "webhook", "gateway", "matrix", "email",

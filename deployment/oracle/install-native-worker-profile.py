@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Install the native routing profile as the existing gateway user, not root."""
+import argparse, importlib.util, os, pathlib, re, shutil, stat, subprocess, sys, tempfile, time
+import yaml
+P=pathlib.Path
+ROOT=P(__file__).resolve().parents[2]
+PROFILE=P.home()/".hermes-pi"
+NATIVE=P.home()/".hermes/hermes-agent"
+SERVICE="hermes-gateway-oracle.service"
+MARK="<!-- coneale-worker-routing-v2 -->"
+END="<!-- /coneale-worker-routing-v2 -->"
+REQUIRED={"list_nodes","get_task","submit_task","discover_addons","browser_start","browser_action","desktop_action","desktop_result","read_shared_skill","study_prepare_sources"}
+def merge_soul(original,guide):
+    if MARK in original:
+        if original.count(MARK)!=1 or original.count(END)!=1:raise ValueError("Ambiguous routing markers")
+        a=original.index(MARK);b=original.index(END,a)+len(END)
+        return original[:a]+guide.strip()+original[b:]
+    if END in original:raise ValueError("Unmatched routing marker")
+    first,sep,rest=original.partition("\n")
+    return first+sep+"\n"+guide.strip()+"\n"+rest
+def checked(p,profile):
+    if not p.resolve().is_relative_to(profile.resolve()) or any(q.is_symlink() for q in (p,*p.parents) if q.is_relative_to(profile)):
+        raise RuntimeError("Unexpected profile path: "+str(p))
+    if p.exists():
+        st=p.lstat()
+        if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid():raise RuntimeError("Unexpected file: "+str(p))
+        return True
+    return False
+def plan(profile):
+    config=profile/"config.yaml";soul=profile/"SOUL.md"
+    assert checked(config,profile) and checked(soul,profile),"Existing native profile required"
+    spec=importlib.util.spec_from_file_location("policy",ROOT/"deployment/oracle/worker-only-native-config.py")
+    policy=importlib.util.module_from_spec(spec);spec.loader.exec_module(policy)
+    settings=policy.worker_config(yaml.safe_load(config.read_text()))
+    files={config:yaml.safe_dump(settings,sort_keys=False,allow_unicode=True),soul:merge_soul(soul.read_text(),(ROOT/"integrations/hermes/worker-routing.md").read_text())}
+    for name in ("worker-routing","browser-workflow"):
+        files[profile/"skills"/name/"SKILL.md"]=(ROOT/"integrations/hermes/skills"/name/"SKILL.md").read_text()
+    for name in ("study-notes","video-production"):
+        files[profile/"skills"/name/"SKILL.md"]=(ROOT/"pai_mcp/shared_skills"/name/"SKILL.md").read_text()+"\nOn Oracle read shared references through Personal AI MCP read_shared_skill and run all worker scripts remotely.\n"
+    for p in files:checked(p,profile)
+    return files,settings
+def atomic(p,data):
+    p.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd,tmp=tempfile.mkstemp(prefix=".native-profile-",dir=p.parent)
+    try:
+        with os.fdopen(fd,"wb") as f:f.write(data);f.flush();os.fsync(f.fileno())
+        os.replace(tmp,p)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+def run(args,**kw):
+    r=subprocess.run(args,capture_output=True,text=True,**kw)
+    if r.returncode:raise RuntimeError("Native health command failed: "+str(args[0])+" exit "+str(r.returncode))
+    return r.stdout
+def verify():
+    env=dict(os.environ,HERMES_HOME=str(PROFILE))
+    code="""import yaml
+from pathlib import Path
+from hermes_cli.tools_config import _get_platform_tools
+c=yaml.safe_load((Path.home()/'.hermes-pi/config.yaml').read_text())
+sets=_get_platform_tools(c,'telegram')
+assert not sets & set(c['agent']['disabled_toolsets'])
+assert 'personal_ai' in sets or 'mcp-personal_ai' in sets
+print('Telegram resolved toolsets:', ', '.join(sorted(sets)))
+"""
+    print(run([str(NATIVE/".venv/bin/python"),"-c",code],env=env,cwd=NATIVE,timeout=20).strip())
+    report=run([str(P.home()/".local/bin/hermes"),"mcp","test","personal_ai"],env=env,timeout=45)
+    found={n for n in REQUIRED if re.search(r"(?m)^\s*"+re.escape(n)+r"\s+",report)}
+    if REQUIRED-found:raise RuntimeError("Missing native MCP tools: "+", ".join(sorted(REQUIRED-found)))
+    print("Native MCP connected; required tools:",", ".join(sorted(found)))
+def main():
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--apply",action="store_true");args=parser.parse_args()
+    if os.getuid()==0 or run(["hostname","-s"]).strip()!="hermes-network-vnic":raise SystemExit("Run as the native Oracle gateway user")
+    files,settings=plan(PROFILE)
+    print("Configured Telegram toolsets:",", ".join(settings["platform_toolsets"]["telegram"]))
+    if not args.apply:return
+    run(["systemctl","--user","is-active",SERVICE])
+    base=P.home()/".local/share/coneale-native-profile";base.mkdir(mode=0o700,parents=True,exist_ok=True)
+    backup=P(tempfile.mkdtemp(prefix="rollback-",dir=base));before={}
+    for p in files:
+        before[p]=p.read_bytes() if checked(p,PROFILE) else None
+        if before[p] is not None:
+            dst=backup/p.relative_to(PROFILE);dst.parent.mkdir(mode=0o700,parents=True,exist_ok=True);shutil.copy2(p,dst)
+    print("Private rollback backup:",backup,flush=True)
+    restarted=False
+    try:
+        for p,content in files.items():atomic(p,content.encode())
+        verify()
+        restarted=True
+        run(["systemctl","--user","restart",SERVICE],timeout=45)
+        time.sleep(4)
+        run(["systemctl","--user","is-active",SERVICE])
+        print("Native routing profile applied; gateway restarted and active.",flush=True)
+    except BaseException:
+        for p,content in before.items():
+            if content is not None:atomic(p,content)
+            elif p.exists():p.unlink()
+        if restarted:run(["systemctl","--user","restart",SERVICE],timeout=45)
+        print("Prior profile restored.",file=sys.stderr)
+        raise
+if __name__=="__main__":main()

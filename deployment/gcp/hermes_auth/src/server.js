@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises';
 import { renderInteraction, loginBody, consentBody, escapeHtml } from './interaction-ui.js';
 import { createPgAdapter, getPool, audit } from './pg-adapter.js';
 import { authenticateOwner, recordOwnerLogin, requestId, setAuthDatabaseForTests } from './owner-auth.js';
-import { filterGrantedScopes, selectedConsentScopes, MCP_RESOURCE, OIDC_SCOPES, PUBLIC_SCOPES, supportedClientIdDocument, supportedChatGptCimdClient } from './policy.js';
+import { selectedConsentScopes, MCP_RESOURCE, OIDC_SCOPES, PUBLIC_SCOPES, PORTFOLIO_SCOPES, portfolioClients, resourceScopesFor, consentRequest, canIntrospect, supportedClientIdDocument, supportedChatGptCimdClient } from './policy.js';
 
 const REQUIRED = ['OIDC_ISSUER','OIDC_RESOURCE','OIDC_COOKIE_KEY','PAI_OAUTH_INTROSPECTION_ID','PAI_OAUTH_INTROSPECTION_SECRET','HERMES_AUTH_DATABASE_URL','HERMES_OWNER_USER_ID','HERMES_OWNER_EMAIL','HERMES_PASSWORD_HASH','HERMES_TOTP_SECRET'];
 for (const key of REQUIRED) if (!process.env[key]) throw new Error(`Missing required environment variable: ${key}`);
@@ -50,14 +50,15 @@ const introspectionClient = {
 };
 import { ACCESS_SECONDS, MAX_GRANT_SECONDS, DEFAULT_GRANT_SECONDS, DURATIONS, duration, listGrants, setGrantPolicy, sessionBinding } from './grant-control.js';
 const trustedPersistentClient = client => supportedChatGptCimdClient(client) || (testMode && client.clientId === 'oauth-test-client');
+const portfolio=portfolioClients(process.env),portfolioEnabled=portfolio.length>0,allScopes=portfolioEnabled?[...OIDC_SCOPES,...PORTFOLIO_SCOPES]:OIDC_SCOPES;
 const basePolicy = interactionPolicy.base();
 const provider = new Provider(issuer, {
   ...(testMode ? {} : { adapter: createPgAdapter(process.env.HERMES_AUTH_DATABASE_URL) }),
-  clients: [introspectionClient, ...(testMode ? [{ client_id: 'oauth-test-client', client_name: 'OAuth test client', token_endpoint_auth_method: 'none', grant_types: ['authorization_code','refresh_token'], response_types: ['code'], redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'] }] : [])],
+  clients: [introspectionClient, ...portfolio, ...(testMode ? [{ client_id: 'oauth-test-client', client_name: 'OAuth test client', token_endpoint_auth_method: 'none', grant_types: ['authorization_code','refresh_token'], response_types: ['code'], redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'] }] : [])],
   clientAuthMethods: ['none','client_secret_basic','private_key_jwt'],
   clientDefaults: { token_endpoint_auth_method: 'none', grant_types: ['authorization_code','refresh_token'], response_types: ['code'] },
   jwks: keyset,
-  scopes: OIDC_SCOPES,
+  scopes: allScopes,
   claims: { openid: ['sub'] },
   subjectTypes: ['public'],
   pkce: { required: () => true },
@@ -87,14 +88,15 @@ const provider = new Provider(issuer, {
     devInteractions: { enabled: false },
     clientCredentials: { enabled: false },
     deviceFlow: { enabled: false },
-    introspection: { enabled: true, allowedPolicy: (_ctx, client) => client.clientId === internalClientId },
+    introspection: { enabled: true, allowedPolicy: (_ctx, client, token) => canIntrospect(client.clientId,token,internalClientId,portfolioEnabled) },
     revocation: { enabled: true },
     resourceIndicators: {
       enabled: true,
       defaultResource: async (_ctx, _client, oneOf) => oneOf?.length === 1 ? oneOf[0] : undefined,
       getResourceServerInfo: async (_ctx, requestedResource, client) => {
-        if (requestedResource !== resource || client.clientId === internalClientId) throw new errors.InvalidTarget('Unsupported resource');
-        return { scope: PUBLIC_SCOPES.join(' '), audience: resource, accessTokenTTL: ACCESS_SECONDS, accessTokenFormat: 'opaque' };
+        const scopes=resourceScopesFor(client.clientId,requestedResource,portfolioEnabled);
+        if (!scopes || client.clientId === internalClientId) throw new errors.InvalidTarget('Unsupported resource');
+        return { scope: scopes.join(' '), audience: requestedResource, accessTokenTTL: ACCESS_SECONDS, accessTokenFormat: 'opaque' };
       },
     },
     clientIdMetadataDocument: {
@@ -196,7 +198,8 @@ router.get('/auth/interaction/:uid', async (ctx) => {
     return loginPage(ctx);
   }
   if (details.prompt.name === 'consent') {
-    const requested = filterGrantedScopes(details.params.scope || '');
+    const policy=consentRequest(details.params,portfolioEnabled);
+    const requested=policy?.requested;
     if (!requested) { ctx.status = 400; ctx.body = 'Unsupported scope requested'; return; }
     const client = await provider.Client.find(details.params.client_id);
     return interactionPage(ctx,{title:'Authorize access',subtitle:'Stay in control.',body:consentBody(ctx.params.uid,client?.clientName || details.params.client_id,requested,{clientId:details.params.client_id,implicitRefresh:trustedPersistentClient(client)&&!requested.includes('offline_access')})});
@@ -220,14 +223,15 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
   const details = await provider.interactionDetails(ctx.req, ctx.res);
   if (details.uid !== ctx.params.uid || details.prompt.name !== 'consent' || !csrfMatches(ctx, ctx.request.body?.csrf)) { ctx.status=403; ctx.body='Invalid request'; return; }
   const ownerId = process.env.HERMES_OWNER_USER_ID;
-  const requested = filterGrantedScopes(details.params.scope || '');
+  const policy=consentRequest(details.params,portfolioEnabled);
+  const requested=policy?.requested;
   if (!requested || !ownerId || details.session?.accountId !== ownerId) { ctx.status=403; ctx.body='Owner approval required'; return; }
   try {
     const requestedDuration = duration(ctx.request.body?.duration || 3600);
     const clientId = details.params.client_id;
     const client=await provider.Client.find(clientId);
     const {allowed,denied}=selectedConsentScopes(requested,ctx.request.body);
-    if (!allowed.some(scope=>PUBLIC_SCOPES.includes(scope))) {
+    if (!allowed.some(scope=>policy.scopes.includes(scope))) {
       await audit(db,'client_consent',ownerId,clientId,'denied',requestId(ctx));
       await provider.interactionFinished(ctx.req,ctx.res,{error:'access_denied',error_description:'No application permissions selected'},{mergeWithLastSubmission:false});
       return;
@@ -239,18 +243,18 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
     // Fresh grant: a previously accepted or rejected permission must not leak
     // into the new selection. Retire only the replaced session grant.
     const grant = new provider.Grant({ accountId: ownerId, clientId });
-    const resourceScopes = allowed.filter(scope=>PUBLIC_SCOPES.includes(scope));
-    const resourceDenied = denied.filter(scope=>PUBLIC_SCOPES.includes(scope));
+    const resourceScopes = allowed.filter(scope=>policy.scopes.includes(scope));
+    const resourceDenied = denied.filter(scope=>policy.scopes.includes(scope));
     grant.addOIDCScope(allowed.join(' '));
-    if (resourceScopes.length) grant.addResourceScope(resource,resourceScopes.join(' '));
+    if (resourceScopes.length) grant.addResourceScope(policy.target,resourceScopes.join(' '));
     const oidcDenied=new Set(denied);
     if (!implicitAllowed && !allowed.includes('offline_access')) oidcDenied.add('offline_access');
     if (oidcDenied.size) grant.rejectOIDCScope([...oidcDenied].join(' '));
-    if (resourceDenied.length) grant.rejectResourceScope(resource,resourceDenied.join(' '));
+    if (resourceDenied.length) grant.rejectResourceScope(policy.target,resourceDenied.join(' '));
     const grantId = await grant.save();
     const saved = await provider.Grant.find(grantId);
     const effectiveOIDC=new Set((saved?.getOIDCScope()||'').split(' ').filter(Boolean));
-    const effectiveResource=new Set((saved?.getResourceScope(resource)||'').split(' ').filter(Boolean));
+    const effectiveResource=new Set((saved?.getResourceScope(policy.target)||'').split(' ').filter(Boolean));
     if (!saved || effectiveOIDC.size!==allowed.length || allowed.some(scope=>!effectiveOIDC.has(scope))
         || effectiveResource.size!==resourceScopes.length || resourceScopes.some(scope=>!effectiveResource.has(scope))) {
       throw new Error('Consent grant did not persist exactly the selected scopes');
@@ -432,7 +436,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     introspection_endpoint: `${issuer}/token/introspection`,
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code','refresh_token'],
-    scopes_supported: OIDC_SCOPES,
+    scopes_supported: allScopes,
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none','private_key_jwt','client_secret_basic'],
     authorization_response_iss_parameter_supported: true,

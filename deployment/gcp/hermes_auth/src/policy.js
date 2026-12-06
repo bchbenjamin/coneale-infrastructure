@@ -62,3 +62,52 @@ export function selectedConsentScopes(requested, body) {
   const allowed=requested.filter(scope=>scope==='openid' || body['allow:'+scope]==='yes');
   return {allowed,denied:requested.filter(scope=>!allowed.includes(scope))};
 }
+
+// Optional, separately consented portfolio clients. Never reuse the worker
+// audience or its introspection credentials for these applications.
+export const PORTFOLIO_ORIGIN='https://admin.bchbenjamin.in';
+export const PORTFOLIO_RESOURCE=PORTFOLIO_ORIGIN+'/mcp';
+export const PORTFOLIO_REDIRECT=PORTFOLIO_ORIGIN+'/oauth/callback';
+export const PORTFOLIO_AGENT_REDIRECT='http://127.0.0.1:53682/callback';
+export const PORTFOLIO_SCOPES=Object.freeze(['portfolio:admin','portfolio:read','portfolio:edit','portfolio:publish','portfolio:resume']);
+const ADMIN_SCOPES=Object.freeze(['portfolio:admin']);
+const AGENT_SCOPES=Object.freeze(['portfolio:read','portfolio:edit','portfolio:resume']);
+export function portfolioClients(env){
+ if(env.PORTFOLIO_AUTH_ENABLED!=='1')return [];
+ const keys=['PORTFOLIO_ADMIN_CLIENT_SECRET','PORTFOLIO_AGENT_CLIENT_SECRET','PORTFOLIO_INTROSPECTION_SECRET'];
+ const values=keys.map(k=>env[k]);
+ if(values.some(v=>typeof v!=='string'||v.length<32)||new Set(values).size!==values.length||values.includes(env.PAI_OAUTH_INTROSPECTION_SECRET))throw Error('Portfolio credentials must be independently configured');
+ return [
+  {client_id:'portfolio-admin',client_name:'Portfolio administration',client_secret:values[0],token_endpoint_auth_method:'client_secret_basic',grant_types:['authorization_code'],response_types:['code'],redirect_uris:[PORTFOLIO_REDIRECT]},
+  {client_id:'portfolio-agent',client_name:'Coneale portfolio assistant',client_secret:values[1],application_type:'native',token_endpoint_auth_method:'client_secret_basic',grant_types:['authorization_code','refresh_token'],response_types:['code'],redirect_uris:[PORTFOLIO_AGENT_REDIRECT]},
+  {client_id:'portfolio-introspection',client_secret:values[2],token_endpoint_auth_method:'client_secret_basic',grant_types:[],response_types:[],redirect_uris:[]},
+ ];
+}
+export function resourceScopesFor(clientId,target,enabled){
+ if(clientId==='portfolio-admin')return enabled&&target===PORTFOLIO_RESOURCE?ADMIN_SCOPES:null;
+ if(clientId==='portfolio-agent')return enabled&&target===PORTFOLIO_RESOURCE?AGENT_SCOPES:null;
+ if(clientId==='portfolio-introspection')return null;
+ return target===MCP_RESOURCE?PUBLIC_SCOPES:null;
+}
+export function consentRequest(params,enabled){
+ const clientId=params.client_id,targets=params.resource===undefined?[MCP_RESOURCE]:Array.isArray(params.resource)?params.resource:[params.resource];
+ if(targets.length!==1)return null;
+ const target=targets[0],scopes=resourceScopesFor(clientId,target,enabled);
+ if(!scopes)return null;
+ const requested=[...new Set(String(params.scope||'').split(/\s+/).filter(Boolean))];
+ if(target===MCP_RESOURCE){
+  if(requested.some(s=>PORTFOLIO_SCOPES.includes(s)))return null;
+  const selected=filterGrantedScopes(requested.join(' '));
+  return selected?{target,scopes,requested:selected}:null;
+ }
+ const allowed=['openid',...(clientId==='portfolio-agent'?['offline_access']:[]),...scopes];
+ if(requested.some(s=>!allowed.includes(s)))return null;
+ return {target,scopes,requested:requested.sort()};
+}
+export function canIntrospect(clientId,token,legacyClientId,enabled){
+ if(token.kind!=='AccessToken')return false;
+ const audiences=Array.isArray(token.aud)?token.aud:[token.aud];
+ if(audiences.length!==1)return false;
+ if(clientId===legacyClientId)return audiences[0]===MCP_RESOURCE&&!['portfolio-admin','portfolio-agent','portfolio-introspection'].includes(token.clientId);
+ return enabled&&clientId==='portfolio-introspection'&&audiences[0]===PORTFOLIO_RESOURCE&&token.clientId==='portfolio-agent';
+}

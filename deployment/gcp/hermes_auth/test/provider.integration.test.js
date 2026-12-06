@@ -267,7 +267,8 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
         html=await step.response.clone().text();
         assert.ok(html.includes('Authorize access'),'owner consent form did not load');
         assert.ok(html.includes('#0075ff') && html.includes('width=device-width, initial-scale=1'));
-        assert.ok(step.response.headers.get('content-security-policy')?.includes("form-action 'self' https://chatgpt.com"));
+        const formAction=clientId==='portfolio-admin'?portfolioCallback:clientId==='portfolio-agent'?agentCallback:'https://chatgpt.com';
+        assert.ok(step.response.headers.get('content-security-policy')?.includes("form-action 'self' "+formAction+";"));
         assert.ok(html.includes('Allow access') && html.includes('/deny'));
         const csrf=html.match(/name="csrf" value="([^"]+)"/)?.[1];
         assert.ok(csrf,'consent form did not include a CSRF token');

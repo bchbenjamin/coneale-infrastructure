@@ -170,14 +170,14 @@ function csrfMatches(ctx, value, cookieName='__Host-hermes-oauth-csrf') {
   const a = Buffer.from(cookie); const b = Buffer.from(value);
   return a.length === b.length && timingSafeEqual(a,b);
 }
-function interactionPage(ctx, { title, subtitle, body, status=200, ownerControls=false }) {
+function interactionPage(ctx, { title, subtitle, body, status=200, ownerControls=false, clientId='' }) {
   const cookieName=ownerControls?OWNER_CSRF_COOKIE:'__Host-hermes-oauth-csrf';
   const existing=ownerControls?ctx.cookies.get(cookieName):null;
   // Owner controls have their own token, shared across review tabs. OAuth
   // interactions retain their independently rotated token.
   const csrf=typeof existing==='string'&&/^[A-Za-z0-9_-]{43}$/.test(existing)?existing:csrfToken();
   ctx.cookies.set(cookieName, csrf, { httpOnly: true, secure: true, sameSite: 'strict', path: '/', maxAge: ownerControls?600000:300000 });
-  const page=renderInteraction({ title, subtitle, body, csrf });
+  const page=renderInteraction({ title, subtitle, body, csrf, clientId });
   ctx.status=status;
   ctx.type='html';
   ctx.set('Cache-Control','no-store');
@@ -188,22 +188,22 @@ function interactionPage(ctx, { title, subtitle, body, status=200, ownerControls
   ctx.set('X-Content-Type-Options','nosniff');
   ctx.body=page.html;
 }
-function loginPage(ctx, error='', status=200) {
-  return interactionPage(ctx,{title:'Sign in to Coneale',subtitle:'Your private identity.',body:loginBody(ctx.params.uid,error),status});
+function loginPage(ctx, error='', status=200, clientId='') {
+  return interactionPage(ctx,{title:'Sign in to Coneale',subtitle:'Your private identity.',body:loginBody(ctx.params.uid,error),status,clientId});
 }
 router.get('/auth/interaction/:uid', async (ctx) => {
   const details = await provider.interactionDetails(ctx.req, ctx.res);
   if (details.uid !== ctx.params.uid) { ctx.status = 400; ctx.body = 'Invalid interaction'; return; }
   const reqId = requestId(ctx);
   if (details.prompt.name === 'login') {
-    return loginPage(ctx);
+    return loginPage(ctx,'',200,details.params.client_id);
   }
   if (details.prompt.name === 'consent') {
     const policy=consentRequest(details.params,portfolioEnabled);
     const requested=policy?.requested;
     if (!requested) { ctx.status = 400; ctx.body = 'Unsupported scope requested'; return; }
     const client = await provider.Client.find(details.params.client_id);
-    return interactionPage(ctx,{title:'Authorize access',subtitle:'Stay in control.',body:consentBody(ctx.params.uid,client?.clientName || details.params.client_id,requested,{clientId:details.params.client_id,implicitRefresh:trustedPersistentClient(client)&&!requested.includes('offline_access')})});
+    return interactionPage(ctx,{title:'Authorize access',subtitle:'Stay in control.',clientId:details.params.client_id,body:consentBody(ctx.params.uid,client?.clientName || details.params.client_id,requested,{clientId:details.params.client_id,implicitRefresh:trustedPersistentClient(client)&&!requested.includes('offline_access')})});
   }
   ctx.status = 400; ctx.body = 'Unsupported authorization interaction';
 });
@@ -212,12 +212,12 @@ router.post('/auth/interaction/:uid/login', async (ctx) => {
   if (details.uid !== ctx.params.uid || details.prompt.name !== 'login' || !csrfMatches(ctx, ctx.request.body?.csrf)) { ctx.status=403; ctx.body='Invalid request'; return; }
   try {
     const ownerId = await authenticateOwner(ctx.request.body?.method, ctx.request.body?.email, ctx.request.body?.credential, requestId(ctx));
-    if (!ownerId) { await audit(db,'owner_login',null,null,'rejected',requestId(ctx)); return loginPage(ctx,'Invalid credentials or too many attempts. Try again with a fresh code.',401); }
+    if (!ownerId) { await audit(db,'owner_login',null,null,'rejected',requestId(ctx)); return loginPage(ctx,'Invalid credentials or too many attempts. Try again with a fresh code.',401,details.params.client_id); }
     await recordOwnerLogin(ownerId, requestId(ctx));
     await provider.interactionFinished(ctx.req,ctx.res,{login:{accountId:ownerId}},{mergeWithLastSubmission:true});
   } catch (error) {
     console.error(JSON.stringify({event:'owner_login_unavailable',request_id:requestId(ctx),error:error?.name||'Error'}));
-    return loginPage(ctx,'Owner authentication is temporarily unavailable. Please try again.',503);
+    return loginPage(ctx,'Owner authentication is temporarily unavailable. Please try again.',503,details.params.client_id);
   }
 });
 router.post('/auth/interaction/:uid/consent', async (ctx) => {
@@ -269,7 +269,7 @@ router.post('/auth/interaction/:uid/consent', async (ctx) => {
     await provider.interactionFinished(ctx.req,ctx.res,{consent:{grantId}},{mergeWithLastSubmission:true});
   } catch (error) {
     console.error(JSON.stringify({event:'consent_failed',request_id:requestId(ctx),error:error?.name||'Error'}));
-    return interactionPage(ctx,{title:'Authorization interrupted',subtitle:'Try again.',body:'<div class="panel"><p>Coneale could not finish the consent request. Return to ChatGPT and reconnect to retry safely.</p></div>',status:503});
+    return interactionPage(ctx,{title:'Authorization interrupted',subtitle:'Try again.',body:'<div class="panel"><p>Coneale could not finish the consent request. Return to the requesting application and start a new sign-in to retry safely.</p></div>',status:503});
   }
 });
 router.post('/auth/interaction/:uid/deny', async (ctx) => {

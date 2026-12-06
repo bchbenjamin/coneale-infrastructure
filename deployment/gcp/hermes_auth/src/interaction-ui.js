@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { PORTFOLIO_REDIRECT, PORTFOLIO_AGENT_REDIRECT } from './policy.js';
 
 export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -18,7 +19,12 @@ if(form){
  function sync(clear){const totp=method.value==='totp';emailField.hidden=totp;email.required=!totp;cred.type=totp?'text':'password';cred.inputMode=totp?'numeric':'text';cred.autocomplete=totp?'one-time-code':'current-password';cred.maxLength=totp?6:1024;cred.placeholder=totp?'6-digit code':'Password';label.textContent=totp?'Authenticator code':'Password';if(totp)cred.pattern='[0-9]{6}';else cred.removeAttribute('pattern');if(clear)cred.value='';}
  method.addEventListener('change',()=>sync(true));sync(false);
 }
-for(const f of document.querySelectorAll('form'))f.addEventListener('submit',()=>{const b=f.querySelector('button[type=submit]');if(b){b.disabled=true;b.textContent=b.dataset.pending||'Continuing…';}const status=document.getElementById('status');if(status)status.textContent='Processing your request…';});
+for(const f of document.querySelectorAll('form')){
+ const b=f.querySelector('button[type=submit]'),original=b?.textContent;
+ let timer;
+ f.addEventListener('submit',()=>{if(b){b.disabled=true;b.textContent=b.dataset.pending||'Continuing…';}const status=document.getElementById('status');if(status){status.textContent='Processing your request…';clearTimeout(timer);timer=setTimeout(()=>{status.textContent='The authorization is taking longer than expected. If it does not complete, return to the requesting application and start a new sign-in. Do not submit this request twice.';},20000);}});
+ window.addEventListener('pageshow',event=>{if(event.persisted){clearTimeout(timer);if(b){b.disabled=false;b.textContent=original;}const status=document.getElementById('status');if(status)status.textContent='';}});
+}
 `;
 const LABELS = {
  'beeper:read':['Read connected messages','Read data made available by the Beeper integration.'],
@@ -54,8 +60,12 @@ export function consentBody(uid, client, scopes, {clientId='', implicitRefresh=f
   const persist=implicitRefresh?'<div class="field"><label class="permission-check"><input type="checkbox" name="implicit_refresh" value="yes"><span><strong>Keep this ChatGPT connection signed in</strong><small>Allow refresh tokens until the chosen grant expiry, even when the application omits offline_access.</small></span></label></div>':'';
   return `<p><strong class="client">${escapeHtml(client)}</strong> requests access.</p><p>Application identity: <code>${escapeHtml(clientId)}</code></p><div class="panel"><h2>Choose permissions</h2><form method="post" action="${action}/consent"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="consent_version" value="1"><ul class="permissions">${items}</ul><div class="notice">Only selected permissions will be granted. Terminal access permits broad device access and can reach files and applications; grant it only to trusted clients. Sensitive operations still require separate owner approval. Reauthorization replaces the prior grant for this browser session. Review other existing grants in the session manager.</div>${persist}<div class="field"><label for="duration">Access validity</label><select id="duration" name="duration"><option value="3600" selected>1 hour</option><option value="86400">1 day</option><option value="604800">7 days</option><option value="2592000">30 days</option><option value="7776000">90 days</option></select></div><button class="primary" type="submit" data-pending="Authorizing…">Allow access</button></form><div class="actions"><form method="post" action="${action}/deny"><input type="hidden" name="csrf" value="{{CSRF}}"><button class="secondary" type="submit" data-pending="Cancelling…">Cancel</button></form></div><p id="status" class="status" role="status"></p></div><footer>After approval, you will return to the requesting application.</footer>`;
 }
-export function renderInteraction({title,subtitle,body,csrf=''}) {
+export function renderInteraction({title,subtitle,body,csrf='',clientId=''}) {
   const nonce=randomBytes(18).toString('base64');
-  const policy=`default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; form-action 'self' https://chatgpt.com; base-uri 'none'; frame-ancestors 'none'`;
+  // Chromium applies form-action to authorization redirects as well as the POST.
+  // Use only the exact pre-registered callback for each portfolio client; never
+  // interpolate an arbitrary request-supplied redirect URI into CSP.
+  const callback = clientId === 'portfolio-admin' ? PORTFOLIO_REDIRECT : clientId === 'portfolio-agent' ? PORTFOLIO_AGENT_REDIRECT : 'https://chatgpt.com';
+  const policy=`default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; form-action 'self' ${callback}; base-uri 'none'; frame-ancestors 'none'`;
   return {policy,html:`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>${escapeHtml(title)} · Coneale</title><style nonce="${nonce}">${CSS}</style></head><body><main><div class="brand"><span class="mark" aria-hidden="true">C</span>Coneale</div><p class="eyebrow">Private identity</p><h1>${escapeHtml(title)}${subtitle?'<span>'+escapeHtml(subtitle)+'</span>':''}</h1>${body.replaceAll('{{CSRF}}',escapeHtml(csrf))}</main><script nonce="${nonce}">${SCRIPT}</script></body></html>`};
 }

@@ -33,7 +33,7 @@ export async function handle(request,upstreamFetch=fetch){
   const response=await upstreamFetch(UPSTREAM+url.pathname,{method:request.method,headers,body,redirect:'manual'});
   const out=new Headers();
   for(const key of ['content-type','content-security-policy','x-content-type-options','x-frame-options','referrer-policy'])if(response.headers.has(key))out.set(key,response.headers.get(key));
-  out.set('cache-control','no-store');out.set('x-frame-options','DENY');out.set('referrer-policy','no-referrer');
+  out.set('cache-control','no-store');out.set('x-frame-options','DENY');out.set('referrer-policy','same-origin');
   const location=response.headers.get('location');
   if(location){
     const target=new URL(location,UPSTREAM);

@@ -7,7 +7,12 @@ const COOKIES=new Set(['__Host-hermes-grant-admin','__Host-hermes-grant-admin.si
 function error(status){return new Response('Request unavailable',{status,headers:{'cache-control':'no-store','content-type':'text/plain;charset=utf-8'}});}
 export async function handle(request,upstreamFetch=fetch){
   const url=new URL(request.url);
-  if(url.origin!==ORIGIN||url.search)return error(404);
+  if(url.origin!==ORIGIN)return error(404);
+  if(url.search){
+    const tracking=new Set(['utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id']);
+    if(request.method!=='GET'||(url.pathname!=='/'&&!GET.has(url.pathname))||![...url.searchParams.keys()].every(key=>tracking.has(key)))return error(404);
+    return new Response(null,{status:303,headers:{location:url.pathname,'cache-control':'no-store','referrer-policy':'no-referrer'}});
+  }
   if(url.pathname==='/'&&request.method==='GET')return new Response(null,{status:303,headers:{location:'/pi/auth/connections','cache-control':'no-store'}});
   const isGet=request.method==='GET'&&GET.has(url.pathname);
   const isPost=request.method==='POST'&&POST.has(url.pathname);

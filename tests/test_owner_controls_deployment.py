@@ -136,3 +136,11 @@ def test_study_guidance_is_in_approved_installer():
         path="pai_mcp/shared_skills/study-notes/"+name
         assert path in installer and (ROOT/path).is_file()
     assert "pai_mcp/shared_skills/study-notes/*" in installer
+
+def test_custom_registry_release_preserves_distinct_credentials_and_readiness():
+    installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()
+    for path in ("mcp-registry-key","mcp-registry-broker-token","mcp-upstream.js","mcp-registry.js","pai_mcp/integrations.py"):
+        assert path in installer
+    assert "mcp_registry_ready" in installer
+    assert "Registry encryption key missing" in installer
+    assert "secrets.token_hex(32)" in installer

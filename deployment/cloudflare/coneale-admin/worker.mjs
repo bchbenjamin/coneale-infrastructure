@@ -1,0 +1,46 @@
+// Dedicated Coneale admin ingress. No OAuth issuer, introspection or MCP proxy.
+const ORIGIN='https://coneale.bchbenjamin.in';
+const UPSTREAM='https://relay-gcp.bchbenjamin.in';
+const GET=new Set(['/pi/auth/sessions','/pi/auth/connections']);
+const POST=new Set(['/pi/auth/sessions/login','/pi/auth/sessions/change','/pi/auth/sessions/logout','/pi/auth/connections']);
+const COOKIES=new Set(['__Host-hermes-grant-admin','__Host-hermes-grant-admin.sig','__Host-hermes-owner-csrf','__Host-hermes-owner-csrf.sig']);
+function error(status){return new Response('Request unavailable',{status,headers:{'cache-control':'no-store','content-type':'text/plain;charset=utf-8'}});}
+export async function handle(request,upstreamFetch=fetch){
+  const url=new URL(request.url);
+  if(url.origin!==ORIGIN||url.search)return error(404);
+  if(url.pathname==='/'&&request.method==='GET')return new Response(null,{status:303,headers:{location:'/pi/auth/connections','cache-control':'no-store'}});
+  const isGet=request.method==='GET'&&GET.has(url.pathname);
+  const isPost=request.method==='POST'&&POST.has(url.pathname);
+  if(!isGet&&!isPost)return error(404);
+  if(isPost&&(request.headers.get('origin')!==ORIGIN||!request.headers.get('content-type')?.startsWith('application/x-www-form-urlencoded')))return error(403);
+  const headers=new Headers();
+  const cookie=(request.headers.get('cookie')||'').split(';').map(s=>s.trim()).filter(s=>COOKIES.has(s.split('=')[0])).join('; ');
+  if(cookie)headers.set('cookie',cookie);
+  let body;
+  if(isPost){
+    const reader=request.body?.getReader();if(!reader)return error(400);
+    let size=0;const parts=[];
+    try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return error(413);}parts.push(value);}}
+    finally{reader.releaseLock();}
+    body=new Uint8Array(size);let pos=0;for(const p of parts){body.set(p,pos);pos+=p.byteLength;}
+    headers.set('origin',ORIGIN);headers.set('content-type',request.headers.get('content-type'));
+  }
+  const response=await upstreamFetch(UPSTREAM+url.pathname,{method:request.method,headers,body,redirect:'manual'});
+  const out=new Headers();
+  for(const key of ['content-type','content-security-policy','x-content-type-options','x-frame-options','referrer-policy'])if(response.headers.has(key))out.set(key,response.headers.get(key));
+  out.set('cache-control','no-store');out.set('x-frame-options','DENY');out.set('referrer-policy','no-referrer');
+  const location=response.headers.get('location');
+  if(location){
+    const target=new URL(location,UPSTREAM);
+    if(target.origin!==UPSTREAM||!GET.has(target.pathname)||target.search||target.hash)return error(502);
+    out.set('location',target.pathname);
+  }
+  const cookies=typeof response.headers.getAll==='function'?response.headers.getAll('Set-Cookie'):response.headers.getSetCookie?.();
+  if(response.headers.has('set-cookie')&&!cookies)return error(502);
+  for(const line of cookies||[]){
+    const name=line.split('=')[0];
+    if(COOKIES.has(name)&&!/(?:^|;)\s*domain\s*=/i.test(line))out.append('set-cookie',line);
+  }
+  return new Response(response.body,{status:response.status,headers:out});
+}
+export default {fetch:request=>handle(request)};

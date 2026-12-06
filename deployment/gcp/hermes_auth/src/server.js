@@ -1,4 +1,5 @@
 import Koa from 'koa';
+import { Registry, broker } from './mcp-registry.js';
 import { ApprovalBridge, validTask, validIntent, taskDigest, approvalPath } from './approval-bridge.js';
 import { SameBotRelay } from './same-bot-relay.js';
 import Router from '@koa/router';
@@ -326,10 +327,10 @@ router.get('/auth/sessions', async ctx => {
     const controls=row.status==='active' ? '<form method="post" action="/pi/auth/sessions/change"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="grant" value="'+id+'"><label>Valid from now (capped at original grant expiry)</label><select name="duration">'+durationOptions()+'</select><div class="actions"><input type="hidden" name="operation" value="extend"><button class="primary" type="submit">Set validity</button></div></form><form method="post" action="/pi/auth/sessions/change" class="actions"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="grant" value="'+id+'"><input type="hidden" name="operation" value="revoke"><button class="secondary" type="submit">Revoke access</button></form>' : '';
     return '<section class="panel"><h2>Client authorization</h2>'+fields+controls+'</section>';
   }).join('');
-  ownerPage(ctx,{title:'Connected sessions',subtitle:'Owner controls.',body:'<p>Each entry is an OAuth grant, not a conversation. Changes do not cancel tasks already running.</p>'+(cards||'<p>No grants found.</p>')+'<div class="panel"><form method="post" action="/pi/auth/sessions/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Sign out of session manager</button></form></div>'});
+  ownerPage(ctx,{title:'Connected sessions',subtitle:'Owner controls.',body:'<p><a href="/pi/auth/connections">MCP connections</a></p><p>Each entry is an OAuth grant, not a conversation. Changes do not cancel tasks already running.</p>'+(cards||'<p>No grants found.</p>')+'<div class="panel"><form method="post" action="/pi/auth/sessions/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Sign out of session manager</button></form></div>'});
 });
 router.post('/auth/sessions/login', async ctx => {
-  if (!sameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  if (!adminSameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
   const owner=await authenticateOwner(ctx.request.body?.method,ctx.request.body?.email,ctx.request.body?.credential,requestId(ctx));
   if (!owner) return adminPage(ctx,'Invalid credentials or too many attempts.',401);
   await recordOwnerLogin(owner,requestId(ctx));
@@ -337,7 +338,7 @@ router.post('/auth/sessions/login', async ctx => {
   ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
 router.post('/auth/sessions/change', async ctx => {
-  if (!adminActive(ctx)||!sameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  if (!adminActive(ctx)||!adminSameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
   const {grant,operation,duration:seconds}=ctx.request.body||{};
   if (!['extend','revoke'].includes(operation)) {ctx.status=400;return;}
   try {
@@ -348,10 +349,56 @@ router.post('/auth/sessions/change', async ctx => {
   ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
 router.post('/auth/sessions/logout',ctx=>{
-  if (!adminActive(ctx)||!sameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
+  if (!adminActive(ctx)||!adminSameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
   ctx.cookies.set(ADMIN_COOKIE,null,{signed:true,secure:true,httpOnly:true,sameSite:'strict',path:'/'});
   ctx.redirect('/pi/auth/sessions');ctx.status=303;
 });
+
+const ADMIN_ORIGIN='https://coneale.bchbenjamin.in';
+function adminSameOrigin(ctx){return sameOrigin(ctx)||ctx.get('origin')===ADMIN_ORIGIN;}
+let mcpRegistry=null,registryBroker=null;
+if(!testMode){
+  try{
+    const key=Buffer.from((await readFile('/etc/hermes-auth/mcp-registry-key','utf8')).trim(),'hex');
+    const token=(await readFile('/etc/hermes-auth/mcp-registry-broker-token','utf8')).trim();
+    if(key.length!==32||! /^[a-f0-9]{64}$/.test(token))throw Error('Registry configuration invalid');
+    mcpRegistry=new Registry('/var/lib/hermes-auth/coneale-mcp-registry.enc',key);
+    registryBroker=broker(mcpRegistry,token);
+    registryBroker.requestTimeout=15000;
+    await new Promise((resolve,reject)=>registryBroker.once('error',reject).listen(18086,'127.0.0.1',resolve));
+  }catch{
+    mcpRegistry=null;registryBroker=null;
+    console.warn(JSON.stringify({event:'mcp_registry_unavailable'}));
+  }
+}
+const connectionsPath='/pi/auth/connections';
+async function connectionsPage(ctx,notice='',preview=[]){
+  if(!adminActive(ctx)){ctx.redirect('/pi/auth/sessions');return;}
+  if(!mcpRegistry)return ownerPage(ctx,{title:'MCP connections',subtitle:'Registry is unavailable',status:503,body:'<p>The encrypted connection store is not configured. No changes were made.</p><p><a href="/pi/auth/sessions">Connected sessions</a></p>'});
+  const entries=await mcpRegistry.adminList();
+  const rows=entries.map(r=>'<section class="panel"><h2>'+escapeHtml(r.name)+'</h2><p>'+escapeHtml(r.url)+'</p><p>Authorized client: '+escapeHtml(r.client)+'</p><p>Enabled tools: '+escapeHtml(r.tools.join(', '))+'</p><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="operation" value="remove"><input type="hidden" name="name" value="'+escapeHtml(r.name)+'"><div class="actions"><button class="secondary">Remove connection</button></div></form></section>').join('');
+  const fields='<div class="field"><label for="name">Connection name</label><input id="name" name="name" placeholder="example-service" maxlength="40" pattern="[a-z][a-z0-9-]{1,39}"></div><div class="field"><label for="url">HTTPS MCP endpoint</label><input id="url" name="url" type="url" required placeholder="https://service.example.com/mcp" maxlength="2048"></div><div class="field"><label for="token">Upstream bearer token (optional)</label><input id="token" type="password" name="token" autocomplete="off" maxlength="2048"></div><div class="field"><label for="client">Authorized Coneale client ID</label><input id="client" name="client" maxlength="160" placeholder="Copy from client_capabilities"></div><div class="field"><label for="tools">Approved read-only tool names</label><input id="tools" name="tools" maxlength="4000" placeholder="search, fetch"></div>';
+  const results=preview.length?'<section class="panel"><h2>Discovered tools</h2>'+preview.map(t=>'<p><strong>'+escapeHtml(t.name)+'</strong> — '+(t.read_only?'Read-only hint':'Not eligible')+'<br>'+escapeHtml(t.description)+'</p>').join('')+'<p>Review the upstream provider. Re-enter credentials and copy only trusted tool names to save.</p></section>':'';
+  ownerPage(ctx,{title:'MCP connections',subtitle:'Coneale administration',body:'<p><a href="/pi/auth/sessions">Connected sessions</a> · <a href="https://relay-gcp.bchbenjamin.in/pi/auth/approvals">Task approvals (original issuer)</a></p><p>Connect public HTTPS MCP services to an explicitly authorized Coneale client. Only reviewed read-only tools are eligible. Read-only metadata is not proof of safety; trust the upstream before enabling.</p>'+(notice?'<p role="status">'+escapeHtml(notice)+'</p>':'')+results+'<section class="panel"><h2>Add connection</h2><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}">'+fields+'<div class="actions"><button class="secondary" name="operation" value="discover">Discover tools</button><button class="primary" name="operation" value="add">Save reviewed connection</button></div></form><p class="hint">Credentials are not displayed after submission. OAuth upstreams and write tools are not supported in this version.</p></section>'+(rows||'<p>No custom connections configured.</p>')});
+}
+router.get('/auth/connections',ctx=>connectionsPage(ctx));
+router.post('/auth/connections',async ctx=>{
+  if(!adminActive(ctx)||!adminSameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)){ctx.status=403;return;}
+  if(!mcpRegistry){ctx.status=503;return;}
+  const form=ctx.request.body||{};
+  if(!['discover','add','remove'].includes(form.operation)){ctx.status=400;return;}
+  try{
+    if(form.operation==='discover'){
+      const preview=await mcpRegistry.preview(String(form.url||''),String(form.token||''));
+      return connectionsPage(ctx,'Tool discovery completed. No connection has been saved.',preview);
+    }
+    if(form.operation==='add')await mcpRegistry.add(form);
+    else await mcpRegistry.remove(String(form.name||''));
+    await audit(db,'owner_mcp_'+form.operation,process.env.HERMES_OWNER_USER_ID,null,'success',requestId(ctx));
+    ctx.redirect(connectionsPath);ctx.status=303;
+  }catch{return connectionsPage(ctx,'Connection unavailable, invalid, already registered or not eligible. No credentials are displayed.');}
+});
+
 // External task approvals use the authenticated owner portal or a verified
 // private Telegram callback. Telegram is a complete owner approval and does
 // not prompt for an additional TOTP code.
@@ -443,7 +490,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v7',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady() }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v7',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady(),mcp_registry_ready:!!mcpRegistry&&!!registryBroker?.listening }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());
@@ -468,7 +515,7 @@ privateApp.use(mount('/pi', provider));
 const tailnetServer = privateApp.listen(Number(process.env.OIDC_PRIVATE_PORT || 18084), process.env.OIDC_TAILNET_BIND || '100.86.220.83');
 console.log(JSON.stringify({event:'hermes_oauth_started',issuer,resource,local_bind:localBind,local_port:18083,private_port:18084}));
 async function shutdown() {
-  await Promise.all([new Promise((resolve) => localServer.close(resolve)), new Promise((resolve) => tailnetServer.close(resolve))]);
+  await Promise.all([new Promise((resolve) => localServer.close(resolve)), new Promise((resolve) => tailnetServer.close(resolve)), ...(registryBroker?[new Promise(resolve=>registryBroker.close(resolve))]:[])]);
   await getPool(process.env.HERMES_AUTH_DATABASE_URL).end();
   process.exit(0);
 }

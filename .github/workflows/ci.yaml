@@ -56,6 +56,7 @@ jobs:
           node-version: '24'
       - run: npm ci --ignore-scripts
       - run: npm test
+      - run: node --test ../../cloudflare/coneale-admin/worker.test.mjs
 
   windows-worker:
     runs-on: windows-latest

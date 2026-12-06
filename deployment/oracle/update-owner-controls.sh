@@ -76,6 +76,7 @@ api_files=(
  personal-ai-api/routes/nodes.py
  personal-ai-api/routes/tasks.py
  pai_mcp/server.py
+ pai_mcp/integrations.py
  pai_mcp/adapter.py
  pai_mcp/instructions.py
  pai_mcp/capability_catalog.json
@@ -91,7 +92,7 @@ api_files=(
 executor_file=deployment/oracle/maintenance-executor.py
 executor_unit=deployment/oracle/coneale-maintenance-executor.service
 [[ -f "$stage/$executor_file" && ! -L "$stage/$executor_file" && -f "$stage/$executor_unit" && ! -L "$stage/$executor_unit" ]] || { echo 'Reviewed release must include the constrained maintenance executor and unit.' >&2; exit 1; }
-auth_files=(approval-bridge.js same-bot-relay.js interaction-ui.js policy.js server.js)
+auth_files=(approval-bridge.js same-bot-relay.js interaction-ui.js policy.js mcp-upstream.js mcp-registry.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
  [[ -f "$stage/deployment/gcp/hermes_auth/src/$f" && ! -L "$stage/deployment/gcp/hermes_auth/src/$f" ]]
@@ -166,7 +167,7 @@ systemctl is-enabled --quiet coneale-maintenance-executor.service && executor_wa
 backup=$(mktemp -d /var/backups/hermes-owner-controls.XXXXXX)
 chmod 700 "$backup"
 paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
-paths+=("$maintenanceenv")
+paths+=("$maintenanceenv" /etc/hermes-auth/mcp-registry-key /etc/hermes-auth/mcp-registry-broker-token /etc/personal-ai/mcp-registry-broker-token)
 relay_state=/var/lib/hermes-auth/same-bot-approvals.json
 if [[ -f "$relay_state" && ! -L "$relay_state" ]]; then cp -a --parents "$relay_state" "$backup"; fi
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
@@ -336,6 +337,37 @@ if [[ "$reuse_approval" == 0 ]]; then
  install -o root -g hermes-auth -m 0640 "$backup/new-api-token" "$approvalfile"
  rm -f "$backup/new-api-token"
 fi
+# Independent custom MCP registry credentials; never reuse OAuth or approval tokens.
+# The existing private registry must remain decryptable across releases.
+python3 - <<'PYREGISTRY'
+import os,pathlib,secrets,stat,grp,re
+auth=pathlib.Path('/etc/hermes-auth')
+api=pathlib.Path('/etc/personal-ai')
+key=auth/'mcp-registry-key'
+tokens=(auth/'mcp-registry-broker-token',api/'mcp-registry-broker-token')
+paths=(key,*tokens)
+groups=(grp.getgrnam('hermes-auth').gr_gid,grp.getgrnam('hermes-auth').gr_gid,grp.getgrnam('pai-mcp').gr_gid)
+def read(p,g):
+    st=p.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_gid!=g or stat.S_IMODE(st.st_mode)!=0o640:raise SystemExit('Unexpected custom registry credential permissions')
+    data=p.read_text().strip()
+    if not re.fullmatch(r'[a-f0-9]{64}',data):raise SystemExit('Invalid custom registry credential')
+    return data
+exists=[p.exists() or p.is_symlink() for p in paths]
+if any(exists):
+    if not all(exists):raise SystemExit('Incomplete custom registry credentials; recover existing files before continuing')
+    values=[read(p,g) for p,g in zip(paths,groups)]
+    if values[1]!=values[2] or values[0]==values[1]:raise SystemExit('Registry credential mismatch')
+else:
+    if pathlib.Path('/var/lib/hermes-auth/coneale-mcp-registry.enc').exists():raise SystemExit('Registry encryption key missing; preserve existing data')
+    token=secrets.token_hex(32)
+    for p,g,data in zip(paths,groups,(secrets.token_hex(32),token,token)):
+        fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o640)
+        with os.fdopen(fd,'w') as f:
+            os.fchown(f.fileno(),0,g);os.fchmod(f.fileno(),0o640)
+            f.write(data+'\n');f.flush();os.fsync(f.fileno())
+print('Independent registry credentials verified.')
+PYREGISTRY
 for f in "${api_files[@]}"; do
  if [[ "$f" == pai_mcp/shared_skills/video-production/* || "$f" == pai_mcp/shared_skills/study-notes/* ]]; then
   install -d -o root -g root -m 0755 "$(dirname "$api/$f")"
@@ -413,6 +445,12 @@ if [[ "$healthy" != 1 ]]; then
   probe_auth_health owner-controls-v7 || true
   false
 fi
+# Verify registry readiness without exposing a secret to argv or logs.
+python3 - "$probe_dir/health.json" <<'PYREGHEALTH'
+import json,sys
+with open(sys.argv[1]) as f:
+    assert json.load(f).get("mcp_registry_ready") is True
+PYREGHEALTH
 if ! systemctl is-active --quiet coneale-maintenance-executor.service; then
  systemctl start coneale-maintenance-executor.service
 fi

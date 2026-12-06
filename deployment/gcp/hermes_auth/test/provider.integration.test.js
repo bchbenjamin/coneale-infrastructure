@@ -17,6 +17,8 @@ let testPassword;
 let privateBase;
 let testIntrospectionId;
 let testIntrospectionSecret;
+const portfolioAdminSecret=randomBytes(32).toString("base64url"),portfolioAgentSecret=randomBytes(32).toString("base64url"),portfolioIntrospectionSecret=randomBytes(32).toString("base64url");
+const portfolioResource="https://admin.bchbenjamin.in/mcp",portfolioCallback="https://admin.bchbenjamin.in/oauth/callback",agentCallback="http://127.0.0.1:53682/callback";
 let approvalApi;
 const approvalExpiry=new Date(Date.now()+15*60*1000).toISOString();
 const approvalTask={task_id:'task_'+'1'.repeat(24),target_node:'pi5',operation:'exec',client_id:'oauth-fixture',user_identity:'owner-fixture',required_scope:'terminal:execute',approval_reason:'Run the requested task.',approval_consequences:'Executes the exact argv on pi5.',created_at:new Date().toISOString(),approval_expires_at:approvalExpiry,status:'approval_required',requires_approval:true,approved:false,approval_level:'routine',payload:{argv:['echo','<script>fixture</script>']}};
@@ -82,6 +84,7 @@ before(async () => {
     PAI_APPROVAL_TELEGRAM_BOT_TOKEN:'',
     PAI_APPROVAL_TELEGRAM_OWNER_CHAT:'',
     NODE_ENV: 'test',
+    PORTFOLIO_AUTH_ENABLED:'1',PORTFOLIO_ADMIN_CLIENT_SECRET:portfolioAdminSecret,PORTFOLIO_AGENT_CLIENT_SECRET:portfolioAgentSecret,PORTFOLIO_INTROSPECTION_SECRET:portfolioIntrospectionSecret,
     OIDC_ISSUER: issuer,
     OIDC_RESOURCE: 'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
     OIDC_COOKIE_KEY: randomBytes(48).toString('base64url'),
@@ -121,6 +124,7 @@ test('OAuth discovery publishes issuer, audience flow, PKCE, CIMD, and revocatio
   assert.equal(metadataResponse.status, 200, output.slice(-1500));
   const metadata = await metadataResponse.json();
   assert.equal(metadata.issuer, 'https://relay-gcp.bchbenjamin.in/pi');
+  assert.ok(metadata.scopes_supported.includes('portfolio:admin'));
   assert.equal(metadata.authorization_endpoint, `${metadata.issuer}/auth`);
   assert.equal(metadata.token_endpoint, `${metadata.issuer}/token`);
   assert.equal(metadata.registration_endpoint, undefined);
@@ -216,15 +220,15 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
       ? new URL(`${parsed.pathname}${parsed.search}${parsed.hash}`,base)
       : parsed;
   };
-  const begin = async (scope='openid offline_access nodes:read', deny=false, clientId='oauth-test-client', selected=scope.split(' '), persist=true) => {
+  const begin = async (scope='openid offline_access nodes:read', deny=false, clientId='oauth-test-client', selected=scope.split(' '), persist=true, target='https://relay-gcp.bchbenjamin.in/pi/mcp/mcp') => {
     const trace=[];
     const verifier = randomBytes(48).toString('base64url');
     const challenge = createHash('sha256').update(verifier).digest('base64url');
-    const redirectUri = 'https://chatgpt.com/connector_platform_oauth_redirect';
+    const redirectUri = clientId==='portfolio-admin'?portfolioCallback:clientId==='portfolio-agent'?agentCallback:'https://chatgpt.com/connector_platform_oauth_redirect';
     const params = new URLSearchParams({
       client_id:clientId, response_type:'code', redirect_uri:redirectUri,
       scope, state:randomBytes(12).toString('hex'),
-      ...(scope.split(' ').includes('openid') ? {nonce:randomBytes(12).toString('hex')} : {}), prompt:'consent', resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
+      ...(scope.split(' ').includes('openid') ? {nonce:randomBytes(12).toString('hex')} : {}), prompt:'consent', resource:target,
       code_challenge:challenge, code_challenge_method:'S256',
     });
     let response = await call(`${base}/pi/auth?${params}`);
@@ -233,7 +237,7 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
     const follow = async (start) => {
       let url=localizeIssuer(start);
       for (let i=0;i<8;i++) {
-        if (url.hostname==='chatgpt.com') return { callback:url };
+        if (url.href.startsWith(redirectUri+'?')) return { callback:url };
         const res=await call(url);
         trace.push(`${res.status}:${url.pathname.replace(/\/interaction\/[^/]+/,'/interaction/{uid}')}`);
         if (res.status===200) return { page:url, response:res };
@@ -287,7 +291,7 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
     }
     assert.ok(nextCallback.searchParams.get('code'),'authorization code was not issued');
     assert.equal(nextCallback.searchParams.get('iss'),'https://relay-gcp.bchbenjamin.in/pi');
-    return { code:nextCallback.searchParams.get('code'), verifier, redirectUri, clientId };
+    return { code:nextCallback.searchParams.get('code'), verifier, redirectUri, clientId, target };
   };
   const exchange = async (authorization, verifier) => call(`${base}/pi/token`,{
     grant_type:'authorization_code', code:authorization.code, redirect_uri:authorization.redirectUri,
@@ -295,6 +299,21 @@ test('authorization code exchange validates PKCE, rotates refresh tokens, and re
     resource:'https://relay-gcp.bchbenjamin.in/pi/mcp/mcp',
   },'https://chatgpt.com');
 
+  // Real authorization-code and consent flows for the two confidential clients.
+  const portfolioExchange=async(a,secret)=>fetch(base+'/pi/token',{method:'POST',headers:{...forwarded,'content-type':'application/x-www-form-urlencoded',authorization:'Basic '+Buffer.from(a.clientId+':'+secret).toString('base64')},body:new URLSearchParams({grant_type:'authorization_code',code:a.code,redirect_uri:a.redirectUri,code_verifier:a.verifier,resource:a.target})});
+  const inspectWith=async(token,id,secret)=>{const r=await fetch(privateBase+'/pi/token/introspection',{method:'POST',headers:{authorization:'Basic '+Buffer.from(id+':'+secret).toString('base64'),'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({token})});assert.equal(r.status,200);return r.json()};
+  const adminAuth=await begin('openid portfolio:admin',false,'portfolio-admin',['openid','portfolio:admin'],false,portfolioResource);
+  const adminExchange=await portfolioExchange(adminAuth,portfolioAdminSecret);
+  assert.equal(adminExchange.status,200,await adminExchange.clone().text());
+  const adminTokens=await adminExchange.json();assert.ok(adminTokens.id_token);assert.ok(adminTokens.scope.includes('portfolio:admin'));assert.equal(adminTokens.refresh_token,undefined);
+  assert.equal((await inspectWith(adminTokens.access_token,'portfolio-introspection',portfolioIntrospectionSecret)).active,false);
+  const agentAuth=await begin('openid offline_access portfolio:read portfolio:edit portfolio:resume',false,'portfolio-agent',['openid','offline_access','portfolio:read','portfolio:resume'],false,portfolioResource);
+  const agentExchange=await portfolioExchange(agentAuth,portfolioAgentSecret);
+  assert.equal(agentExchange.status,200,await agentExchange.clone().text());
+  const agentTokens=await agentExchange.json();assert.ok(agentTokens.refresh_token);
+  const agentClaims=await inspectWith(agentTokens.access_token,'portfolio-introspection',portfolioIntrospectionSecret);
+  assert.equal(agentClaims.active,true);assert.equal(agentClaims.aud,portfolioResource);assert.equal(agentClaims.client_id,'portfolio-agent');assert.ok(agentClaims.scope.includes('portfolio:resume'));assert.ok(!agentClaims.scope.includes('portfolio:edit'));
+  assert.equal((await inspectWith(agentTokens.access_token,testIntrospectionId,testIntrospectionSecret)).active,false);
   // The real ChatGPT request contains all MCP scopes and no openid/offline_access.
   // It must leave consent on the first submission and return an actual code.
   const chatgptScopes='context:read context:write nodes:read files:read files:write terminal:execute services:manage deploy:execute sessions:read box:read box:execute beeper:read';

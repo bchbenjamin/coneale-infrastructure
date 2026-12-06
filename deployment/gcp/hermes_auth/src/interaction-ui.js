@@ -33,6 +33,11 @@ const LABELS = {
  'services:manage':['Manage services','Request changes to device services.'],
  'sessions:read':['Read conversations','Retrieve authorized Coneale conversation history.'],
  'terminal:execute':['Execute commands','Request terminal operations on registered devices.'],
+ 'portfolio:admin':['Portfolio owner administration','Sign in as the owner to edit and publish website content, manage messages and generate private résumés.'],
+ 'portfolio:read':['Read portfolio drafts','Read private website content drafts.'],
+ 'portfolio:edit':['Edit portfolio drafts','Modify drafts without publishing.'],
+ 'portfolio:publish':['Publish portfolio','Authorize publication of reviewed website content.'],
+ 'portfolio:resume':['Generate private résumés','Use private résumé evidence to generate and retrieve PDFs.'],
  'openid':['Verify identity','Identify the signed-in owner.'],
  'offline_access':['Maintain access','Allow renewal of access without signing in every time.'],
 };

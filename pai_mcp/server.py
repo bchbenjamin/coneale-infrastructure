@@ -225,17 +225,17 @@ def _browser_task(node_id: str, argv: list[str]) -> dict[str, Any]:
 
 
 @server.tool()
-def browser_start(node_id: str, headed: bool = False) -> dict[str, Any]:
+def browser_start(node_id: str, headed: bool = False, qa: bool = False) -> dict[str, Any]:
     """Launch an isolated agent browser session. Poll get_task for session ID.
     Always close the session in finally-style cleanup; idle expiry is a fallback.
     """
-    return _browser_task(node_id, ["start"] + (["--headed"] if headed else []))
+    return _browser_task(node_id, ["start"] + (["--headed"] if headed else []) + (["--qa"] if qa else []))
 
 
 @server.tool()
-def browser_fetch(node_id: str, url: str, headed: bool = False) -> dict[str, Any]:
+def browser_fetch(node_id: str, url: str, headed: bool = False, qa: bool = False) -> dict[str, Any]:
     """Open a page, return a bounded snapshot, then close even on failure."""
-    return _browser_task(node_id, ["fetch",url]+(["--headed"] if headed else []))
+    return _browser_task(node_id, ["fetch",url]+(["--headed"] if headed else [])+(["--qa"] if qa else []))
 
 
 @server.tool()
@@ -337,7 +337,7 @@ def _desktop_screenshot(task: dict[str, Any]) -> tuple[dict[str, Any], str] | No
         return None
     argv=(task.get("payload") or {}).get("argv") or []
     action_index = 1 if Path(argv[0]).name in {"coneale-desktop", "hermes-desktop"} else (3 if len(argv) == 5 else 5)
-    if len(argv) <= action_index or argv[action_index] != "screenshot":
+    if len(argv) <= action_index or argv[action_index] not in {"screenshot","plan"}:
         return None
     if task.get("status") != "completed":
         return None
@@ -350,6 +350,24 @@ def _desktop_screenshot(task: dict[str, Any]) -> tuple[dict[str, Any], str] | No
         raise ValueError("Invalid desktop image")
     data["image_metadata"]=image
     return data, encoded
+
+
+def _browser_screenshot(task: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
+    if task.get("operation")!="exec" or task.get("status")!="completed":return None
+    argv=(task.get("payload") or {}).get("argv")
+    if not isinstance(argv,list) or not all(isinstance(v,str) for v in argv):return None
+    if argv[:5]==_helper_launcher("coneale-browser","hermes-browser"):
+        args=argv[5:]
+    elif argv and Path(argv[0]).name in {"coneale-browser","hermes-browser"}:
+        args=argv[1:]
+    else:return None
+    if len(args)!=4 or args[0]!="call" or not re.fullmatch(r"[0-9a-f]{24}",args[1]) or args[2]!="screenshot":return None
+    data=json.loads(task["result"]["stdout"])
+    if data.get("ok") is not True:return None
+    encoded=data.pop("base64",None)
+    if not isinstance(encoded,str) or data.get("mime")!="image/jpeg" or len(encoded)>24000 or not base64.b64decode(encoded,validate=True).startswith(b"\xff\xd8"):
+        raise ValueError("Invalid browser screenshot")
+    return {"image_metadata":data},encoded
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -470,7 +488,7 @@ def read_owner_soul() -> dict[str, Any]:
 def get_task(task_id: str):
     """Retrieve task status and execution result. Desktop screenshots return native MCP image content."""
     task = _api("GET", f"/v1/tasks/{quote(task_id, safe='')}")
-    screenshot = _desktop_screenshot(task)
+    screenshot = _desktop_screenshot(task) or _browser_screenshot(task)
     if screenshot:
         data, encoded = screenshot
         summary = {key: task[key] for key in ("task_id", "status", "operation", "target_node", "created_at", "completed_at") if key in task}

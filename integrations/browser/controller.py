@@ -10,6 +10,7 @@ import json
 import os
 import re
 import select
+import shutil
 import socket
 import socketserver
 import subprocess
@@ -25,7 +26,11 @@ MAX_TABS = 4
 MAX_REQUEST = 24_000
 MAX_RESPONSE = 28_000
 SESSION_RE = re.compile(r"^[a-f0-9]{24}$")
-CHROME = "/usr/bin/google-chrome-stable"
+def chrome_executable():
+    for name in ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser"):
+        candidate=shutil.which(name)
+        if candidate:return candidate
+    raise RuntimeError("Install a supported sandboxed Chrome or Chromium package")
 
 
 def runtime() -> Path:
@@ -75,7 +80,7 @@ class PipeCDP:
         # Map the pipe descriptors exactly as required by Chromium. No user
         # input is interpolated into the shell fragment.
         self.p = subprocess.Popen(
-            ["/bin/sh", "-c", 'exec 3<&0 4>&1 1>&2; exec "$@"', "chrome", CHROME, *flags, "about:blank"],
+            ["/bin/sh", "-c", 'exec 3<&0 4>&1 1>&2; exec "$@"', "chrome", chrome_executable(), *flags, "about:blank"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
             start_new_session=True)
         self.buffer = b""
@@ -371,6 +376,7 @@ def fetch(url, headed=False, qa=False):
 def main():
     parser=argparse.ArgumentParser()
     sub=parser.add_subparsers(dest="cmd",required=True)
+    sub.add_parser("doctor")
     p=sub.add_parser("start");p.add_argument("--headed",action="store_true");p.add_argument("--qa",action="store_true")
     p=sub.add_parser("fetch");p.add_argument("url");p.add_argument("--headed",action="store_true");p.add_argument("--qa",action="store_true")
     p=sub.add_parser("serve");p.add_argument("session");p.add_argument("--headed",action="store_true");p.add_argument("--qa",action="store_true")
@@ -379,7 +385,10 @@ def main():
     if a.cmd=="serve":
         serve(a.session,a.headed,a.qa);return
     try:
-        out=start(a.headed,a.qa) if a.cmd=="start" else fetch(a.url,a.headed,a.qa) if a.cmd=="fetch" else request(a.session,a.op,json.loads(a.args))
+        if a.cmd=="doctor":
+            out={"ok":True,"browser":chrome_executable(),"ipc":str(runtime()),"architecture":os.uname().machine,"user_systemd":subprocess.run(["systemctl","--user","show-environment"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0,"note":"Prerequisites only; run a fixture for live acceptance"}
+        else:
+            out=start(a.headed,a.qa) if a.cmd=="start" else fetch(a.url,a.headed,a.qa) if a.cmd=="fetch" else request(a.session,a.op,json.loads(a.args))
         print(json.dumps(out,ensure_ascii=False))
         if not out.get("ok"):raise SystemExit(1)
     except Exception as e:

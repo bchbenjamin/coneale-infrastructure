@@ -4,7 +4,7 @@ No root, service sandbox changes, public listener, or arbitrary upstream tool ca
 Screenshot metadata maps displayed pixels to the full Wayland capture.
 """
 from __future__ import annotations
-import asyncio, base64, io, json, os, subprocess, sys, fcntl
+import asyncio, base64, io, json, os, subprocess, sys, fcntl, shutil
 from pathlib import Path
 
 ACTIONS = {
@@ -50,9 +50,16 @@ def environment():
     sockets=sorted(p for p in runtime.glob("wayland-*") if p.is_socket())
     if len(sockets)!=1:
         raise RuntimeError("Expected exactly one owner Wayland display; inspect session")
+    session={}
+    probe=subprocess.run(["systemctl","--user","show-environment"],capture_output=True,text=True,timeout=5)
+    if probe.returncode==0:
+        for line in probe.stdout.splitlines():
+            key,sep,value=line.partition("=")
+            if sep and key in ENV_KEYS:session[key]=value
+    # Never invent a compositor, display number, or transfer unrelated environment variables.
     return {**{k:v for k,v in os.environ.items() if k in ("HOME","PATH","LANG","USER","LOGNAME")},
-            "DISPLAY":":0","WAYLAND_DISPLAY":sockets[0].name,"XDG_RUNTIME_DIR":str(runtime),
-            "DBUS_SESSION_BUS_ADDRESS":f"unix:path={runtime}/bus","XDG_CURRENT_DESKTOP":"labwc:wlroots"}
+            **session,"WAYLAND_DISPLAY":sockets[0].name,"XDG_RUNTIME_DIR":str(runtime),
+            "DBUS_SESSION_BUS_ADDRESS":f"unix:path={runtime}/bus"}
 
 def screenshot(env,region=None):
     r=subprocess.run(["grim","-t","png","-"],env=env,capture_output=True,timeout=12,check=True)
@@ -77,6 +84,13 @@ raise SystemExit('Could not fit screenshot within task result limit')
     p=subprocess.run(["/usr/bin/python3","-c",helper,json.dumps(region)],input=r.stdout,capture_output=True,timeout=15,check=True)
     return json.loads(p.stdout)
 
+def backend_executable(name):
+    candidate=Path.home()/".local/bin"/name
+    if candidate.is_file() and os.access(candidate,os.X_OK):return str(candidate)
+    found=shutil.which(name)
+    if found:return found
+    raise RuntimeError("Required desktop backend is not installed: "+name)
+
 async def native_call(env, tool, args):
     """Use the pinned, native wlroots protocol backend; never replay portal input.
 
@@ -86,7 +100,7 @@ async def native_call(env, tool, args):
     fail with "unknown target 'host'". Register and explicitly select the
     owner desktop for each one-shot CLI process.
     """
-    exe=Path.home()/".local/bin/wayland-mcp"
+    exe=backend_executable("wayland-mcp")
     allowed="target_select,desktop_info,click,type_text,key,scroll,drag"
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -160,7 +174,7 @@ async def focus_native_target(env, title):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
     async with stdio_client(StdioServerParameters(
-        command="/usr/local/bin/computer-use-linux", args=["mcp"], env=env
+        command=backend_executable("computer-use-linux"), args=["mcp"], env=env
     )) as (reader, writer):
         async with ClientSession(reader, writer) as session:
             await session.initialize()
@@ -194,7 +208,7 @@ async def invoke(action,args):
         return {"ok":True,"action":action,"image":screenshot(env,region)}
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    if action in ("click", "type", "key", "scroll", "drag") and (Path.home()/".local/bin/wayland-mcp").is_file():
+    if action in ("click", "type", "key", "scroll", "drag") and ((Path.home()/".local/bin/wayland-mcp").is_file() or shutil.which("wayland-mcp")):
         # Enumeration by computer-use-linux can restore its previously active
         # surface. Focus the exact requested target first, then send the native
         # Wayland input in a fresh process. Do not replay input after any error.
@@ -209,7 +223,7 @@ async def invoke(action,args):
         if result.get("dispatched") is not True:
             raise RuntimeError("Native Wayland backend did not confirm input dispatch")
         return {"ok":result.get("ok",True) is not False,"action":action,"backend":"wayland-mcp","result":result}
-    async with stdio_client(StdioServerParameters(command="/usr/local/bin/computer-use-linux",args=["mcp"],env=env)) as (r,w):
+    async with stdio_client(StdioServerParameters(command=backend_executable("computer-use-linux"),args=["mcp"],env=env)) as (r,w):
         async with ClientSession(r,w) as s:
             await s.initialize()
             schemas={t.name:t.inputSchema for t in (await s.list_tools()).tools}

@@ -97,7 +97,7 @@ normal sandbox. The existing keyring and personal profile were not
 unlocked, modified or reused.
 
 The new explicit `--qa` mode creates a disposable profile in the private
-runtime directory, headless only, and accepts literal loopback fixture
+runtime directory, headless by default (headed only when explicitly requested), and accepts literal loopback fixture
 URLs for explicit navigation. This is for trusted local development
 fixtures without credentials, not arbitrary website access or security
 verification. Do not use it for authentication or private sessions.
@@ -120,3 +120,18 @@ The existing external browser wrapper has not been changed to expose QA
 mode; native agents can use the installed helper, cloud clients can use
 existing authorized exec. 17 targeted regression tests passed across
 browser, cleanup, workflow and design registry/search.
+
+
+## Worker IPC and headed fixture repair
+The execution worker's mount namespace exposes /run/user/UID read-only.
+The browser's own private socket directory now lives under
+~/.local/share/hermes-browser/ipc; Wayland and D-Bus still use the actual
+owner session. Existing authenticated browser profiles and keyrings remain
+unchanged. With no active browser sessions, install the reviewed controller
+as the owner. Headed QA is only for credential-free localhost fixtures,
+never for login, authentication, or protected websites.
+
+    hermes-browser start --headed --qa
+
+Close the owned session before leaving. Do not infer authenticated-profile
+readiness from a synthetic fixture.

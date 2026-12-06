@@ -29,8 +29,11 @@ CHROME = "/usr/bin/google-chrome-stable"
 
 
 def runtime() -> Path:
-    path = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "hermes-browser"
-    path.mkdir(mode=0o700, exist_ok=True)
+    # The enrolled worker mounts the session runtime directory read-only.
+    # Keep only application-owned sockets, logs and disposable QA profiles
+    # in our existing writable home; the Wayland and D-Bus sockets are unchanged.
+    path = Path.home() / ".local/share/hermes-browser/ipc"
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
         raise RuntimeError("Browser runtime directory is not private")
     return path
@@ -67,6 +70,8 @@ class PipeCDP:
             flags += ["--password-store=basic"]
         if not headed:
             flags += ["--headless"]
+        elif os.environ.get("WAYLAND_DISPLAY"):
+            flags += ["--ozone-platform=wayland"]
         # Map the pipe descriptors exactly as required by Chromium. No user
         # input is interpolated into the shell fragment.
         self.p = subprocess.Popen(
@@ -257,8 +262,6 @@ e.focus();return document.activeElement===e;}})()""")
 
 def serve(session, headed, qa=False):
     if qa:
-        if headed:
-            raise ValueError("Disposable QA mode is headless only")
         with tempfile.TemporaryDirectory(prefix="qa-",dir=runtime()) as temporary:
             return _serve(session,headed,Path(temporary)/"profile",qa=True)
     return _serve(session,headed,Path.home()/".local/share/hermes-browser/profile")
@@ -321,7 +324,6 @@ def request(session, op, args):
 
 
 def start(headed=False, qa=False):
-    if qa and headed:raise ValueError("Disposable QA mode is headless only")
     import secrets
     memory = Path("/proc/meminfo").read_text()
     available = re.search(r"^MemAvailable:\s+(\d+) kB", memory, re.MULTILINE)

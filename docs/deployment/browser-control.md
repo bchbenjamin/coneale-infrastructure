@@ -135,3 +135,5 @@ never for login, authentication, or protected websites.
 
 Close the owned session before leaving. Do not infer authenticated-profile
 readiness from a synthetic fixture.
+
+For reusable Linux worker installation and capability checks, see [portable Linux browser workers](portable-linux-browser.md).

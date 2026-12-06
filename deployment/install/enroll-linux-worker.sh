@@ -2,12 +2,26 @@
 set -euo pipefail
 umask 077
 [[ "$(id -u)" != 0 && "$(uname -s)" == Linux ]] || { echo "Run as your normal Linux user." >&2; exit 2; }
-[[ $# == 1 && "$1" =~ ^[A-Za-z0-9._-]{1,80}$ ]] || { echo "Usage: $0 NODE_ID" >&2; exit 2; }
+[[ ( $# == 1 || $# == 2 ) && "$1" =~ ^[A-Za-z0-9._-]{1,80}$ ]] || { echo "Usage: $0 NODE_ID [CONTROLLER_API_URL]" >&2; exit 2; }
 node="$1"
 repo="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 base="$HOME/.local/share/personal-ai-worker"
 cfg="$HOME/.config/personal-ai-worker"
-api="http://100.86.220.83:18080/pi/api"
+api="${2:-${CONEALE_WORKER_API_URL:-}}"
+# Never silently enroll against a legacy hard-coded controller address.
+python3 - "$api" <<'PYURL'
+import sys,ipaddress
+from urllib.parse import urlsplit
+p=urlsplit(sys.argv[1])
+try:
+    address=ipaddress.ip_address(p.hostname or "")
+    private_tailnet=address in ipaddress.ip_network("100.64.0.0/10")
+except ValueError:
+    private_tailnet=False
+assert p.hostname and not p.username and not p.password and not p.query and not p.fragment and not any(c.isspace() for c in sys.argv[1]), "Supply the verified controller API URL"
+assert p.scheme=="https" or (p.scheme=="http" and private_tailnet), "Use HTTPS or a verified private Tailscale IPv4 endpoint"
+PYURL
+api="${api%/}"
 command -v tailscale >/dev/null
 command -v python3 >/dev/null
 command -v systemctl >/dev/null

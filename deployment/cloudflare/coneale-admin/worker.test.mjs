@@ -1,0 +1,15 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {handle} from './worker.mjs';
+const origin='https://coneale.bchbenjamin.in';
+test('admin ingress is narrowly scoped and preserves cookie isolation',async()=>{
+ let called=0;
+ const fake=async(url,opts)=>{called++;assert.equal(url,'https://relay-gcp.bchbenjamin.in/pi/auth/connections');assert.equal(opts.headers.get('cookie'),'__Host-hermes-grant-admin=fixture');assert.equal(opts.headers.get('authorization'),null);return new Response('ok',{headers:{'set-cookie':'__Host-hermes-grant-admin=fixture; Secure; HttpOnly; Path=/','cache-control':'public'}})};
+ assert.equal((await handle(new Request(origin+'/'))).status,303);
+ assert.equal((await handle(new Request(origin+'/pi/token/introspection'),fake)).status,404);
+ assert.equal((await handle(new Request(origin+'/pi/mcp/mcp'),fake)).status,404);
+ assert.equal((await handle(new Request(origin+'/pi/auth/connections',{method:'POST',headers:{origin:'https://attacker.example','content-type':'application/x-www-form-urlencoded'},body:'a=b'}),fake)).status,403);
+ assert.equal(called,0);
+ const res=await handle(new Request(origin+'/pi/auth/connections',{headers:{cookie:'other=private; __Host-hermes-grant-admin=fixture',authorization:'Bearer other'}}),fake);
+ assert.equal(res.status,200);assert.equal(res.headers.get('cache-control'),'no-store');assert.match(res.headers.get('set-cookie'),/__Host-hermes-grant-admin/);
+});

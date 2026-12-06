@@ -148,3 +148,45 @@ async def call_box_probe(command: str, scopes: set[str]) -> dict[str, Any]:
         raise
     except Exception as exc:
         raise RuntimeError(f"Box probe failed ({type(exc).__name__})") from None
+
+def _custom_registry_request(identity, action, payload=None):
+    """Private fixed-origin broker. Caller identity comes from the authenticated API."""
+    if "context:read" not in set(identity.get("scopes", [])):
+        raise PermissionError("Context read scope required")
+    if action not in {"list", "call"}:
+        raise ValueError("Unknown registry action")
+    token_path=Path("/etc/personal-ai/mcp-registry-broker-token")
+    if not token_path.is_file():
+        raise RuntimeError("Custom MCP registry is not configured")
+    token=token_path.read_text().strip()
+    import re
+    if not re.fullmatch(r"[a-f0-9]{64}",token):
+        raise RuntimeError("Custom registry credential unavailable")
+    request={"client_id":identity["client_id"],**(payload or {})}
+    if len(json.dumps(request,ensure_ascii=False).encode())>12000:
+        raise ValueError("Registry request too large")
+    try:
+        with httpx.Client(trust_env=False,follow_redirects=False,timeout=httpx.Timeout(60,connect=2)) as client:
+            with client.stream("POST","http://127.0.0.1:18086/"+action,json=request,headers={"Authorization":"Bearer "+token}) as response:
+                if response.status_code!=200:
+                    raise RuntimeError("Custom integration unavailable or not authorized")
+                result=bytearray()
+                for chunk in response.iter_bytes():
+                    result.extend(chunk)
+                    if len(result)>96000:raise ValueError("Registry response exceeds limit")
+                return json.loads(result)
+    except httpx.HTTPError:
+        raise RuntimeError("Private custom registry broker unavailable") from None
+
+def list_custom_integrations(identity):
+    if "context:read" not in set(identity.get("scopes",[])) or not Path("/etc/personal-ai/mcp-registry-broker-token").is_file():
+        return []
+    try:
+        result=_custom_registry_request(identity,"list")
+        if not isinstance(result,list):raise ValueError("Invalid custom registry inventory")
+        return result
+    except (RuntimeError,ValueError):
+        return []
+
+async def call_custom_integration(identity,name,tool,arguments):
+    return await asyncio.to_thread(_custom_registry_request,identity,"call",{"name":name,"tool":tool,"arguments":arguments})

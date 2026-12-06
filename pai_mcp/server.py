@@ -20,7 +20,7 @@ from pai_mcp.instructions import BRAIN_INSTRUCTIONS
 from control_plane.execution_placement import is_control_plane_node_id, PLACEMENT_ERROR, PLACEMENT_POLICY, NO_WORKERS
 from control_plane.config import api_base_url
 from pai_mcp.integrations import available_integrations, call_readonly
-from pai_mcp.integrations import call_box_probe
+from pai_mcp.integrations import call_box_probe, list_custom_integrations, call_custom_integration
 from pai_mcp.hermes_sessions import list_native_conversations as _list_native_conversations
 from pai_mcp.hermes_sessions import read_native_conversation as _read_native_conversation
 import asyncio
@@ -623,9 +623,11 @@ def remember_context(title: str, body: str, owner_confirmed: bool = False, kind:
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def list_integrations() -> dict[str, Any]:
-    """Discover explicitly enabled, scoped read-only Beeper and Box integrations."""
+    """Discover explicitly owner-enabled, scoped upstream MCP integrations and approved tool schemas."""
     identity = client_capabilities()
-    return available_integrations(set(identity["scopes"]))
+    result=available_integrations(set(identity["scopes"]))
+    result["integrations"].extend(list_custom_integrations(identity))
+    return result
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -633,6 +635,8 @@ async def read_integration(integration: str, tool: str, arguments: dict[str, Any
     """Invoke an allowlisted read-only upstream MCP tool, without Hermes inference.
     Use list_integrations first. Do not use this tool to send messages or execute commands."""
     identity = await asyncio.to_thread(client_capabilities)
+    if integration.startswith("custom-"):
+        return await call_custom_integration(identity,integration,tool,arguments)
     return await call_readonly(integration, tool, arguments, set(identity["scopes"]))
 
 

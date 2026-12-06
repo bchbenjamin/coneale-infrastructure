@@ -53,3 +53,11 @@ def test_qa_rejects_public_navigation():
         b.action("navigate",{"url":"https://example.com"})
     with pytest.raises(ValueError,match="loopback"):
         c.fetch("https://example.com",qa=True)
+
+def test_ipc_uses_private_writable_home(monkeypatch,tmp_path):
+    monkeypatch.setattr(c.Path,"home",lambda:tmp_path)
+    monkeypatch.setenv("XDG_RUNTIME_DIR","/unavailable-owner-runtime")
+    path=c.runtime()
+    assert path==tmp_path/".local/share/hermes-browser/ipc"
+    assert path.stat().st_mode & 0o077 == 0
+    assert c.sockpath("a"*24).parent==path

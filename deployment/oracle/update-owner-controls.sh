@@ -88,6 +88,30 @@ api_files=(
  pai_mcp/shared_skills/study-notes/UPSTREAM.json
  pai_mcp/shared_skills/study-notes/reference/notes-prompt.md
  pai_mcp/shared_skills/study-notes/reference/workflow.md
+ pai_mcp/shared_skills/claude-design/LICENSE
+ pai_mcp/shared_skills/claude-design/SKILL.md
+ pai_mcp/shared_skills/claude-design/UPSTREAM.json
+ pai_mcp/shared_skills/claude-design/reference/upstream.md
+ pai_mcp/shared_skills/coneale-branch-finish/SKILL.md
+ pai_mcp/shared_skills/coneale-branch-finish/UPSTREAM.json
+ pai_mcp/shared_skills/coneale-project-audit/SKILL.md
+ pai_mcp/shared_skills/coneale-project-audit/UPSTREAM.json
+ pai_mcp/shared_skills/dogfood/LICENSE
+ pai_mcp/shared_skills/dogfood/SKILL.md
+ pai_mcp/shared_skills/dogfood/UPSTREAM.json
+ pai_mcp/shared_skills/dogfood/reference/upstream.md
+ pai_mcp/shared_skills/humanizer/LICENSE
+ pai_mcp/shared_skills/humanizer/SKILL.md
+ pai_mcp/shared_skills/humanizer/UPSTREAM.json
+ pai_mcp/shared_skills/humanizer/reference/upstream.md
+ pai_mcp/shared_skills/popular-web-designs/LICENSE
+ pai_mcp/shared_skills/popular-web-designs/SKILL.md
+ pai_mcp/shared_skills/popular-web-designs/UPSTREAM.json
+ pai_mcp/shared_skills/popular-web-designs/reference/upstream.md
+ pai_mcp/shared_skills/systematic-debugging/LICENSE
+ pai_mcp/shared_skills/systematic-debugging/SKILL.md
+ pai_mcp/shared_skills/systematic-debugging/UPSTREAM.json
+ pai_mcp/shared_skills/systematic-debugging/reference/upstream.md
 )
 executor_file=deployment/oracle/maintenance-executor.py
 executor_unit=deployment/oracle/coneale-maintenance-executor.service
@@ -369,9 +393,7 @@ else:
 print('Independent registry credentials verified.')
 PYREGISTRY
 for f in "${api_files[@]}"; do
- if [[ "$f" == pai_mcp/shared_skills/video-production/* || "$f" == pai_mcp/shared_skills/study-notes/* ]]; then
-  install -d -o root -g root -m 0755 "$(dirname "$api/$f")"
- fi
+ install -d -o root -g root -m 0755 "$(dirname "$api/$f")"
  install -o root -g root -m 0644 "$stage/$f" "$api/$f"
 done
 install -o root -g root -m 0750 "$stage/$executor_file" /usr/local/libexec/coneale-maintenance-executor.py

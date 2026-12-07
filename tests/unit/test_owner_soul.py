@@ -12,9 +12,10 @@ def test_owner_soul_requires_only_context_read_and_never_uses_worker(monkeypatch
     monkeypatch.setattr(m, "OWNER_SOUL_PATH", path)
     monkeypatch.setattr(m, "client_capabilities", lambda: {"scopes": ["context:read"]})
     monkeypatch.setattr(m, "submit_task", lambda *args: pytest.fail("must not execute on a worker"))
+    monkeypatch.setattr(m.grp, "getgrnam", lambda name: SimpleNamespace(gr_gid=2001))
     real_fstat = os.fstat
     monkeypatch.setattr(m.os, "fstat", lambda fd: SimpleNamespace(
-        st_mode=stat.S_IFREG | 0o640, st_uid=0, st_gid=__import__("grp").getgrnam("pai-mcp").gr_gid,
+        st_mode=stat.S_IFREG | 0o640, st_uid=0, st_gid=2001,
         st_size=path.stat().st_size))
 
     result = m.read_owner_soul()

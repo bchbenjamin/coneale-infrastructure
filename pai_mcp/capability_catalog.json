@@ -392,11 +392,11 @@
       "id": "owner-soul",
       "kind": "node-tool",
       "scope": "context:read",
-      "access": "Current owner SOUL reader verified directly on pi5; external tool registration pending; requires context:read and terminal:execute",
-      "state": "native-read-verified-external-wrapper-staged",
+      "access": "Reads only the bounded SOUL.md synchronized from the authoritative Oracle Hermes profile; no worker execution is used",
+      "state": "oracle-reader-implemented-awaiting-production-release",
       "dependencies": [
-        "Pi native SOUL.md",
-        "existing owner task runner"
+        "Oracle /home/opc/.hermes-pi/SOUL.md",
+        "root-owned bounded-file synchronizer and systemd path unit"
       ],
       "doc": "docs/deployment/owner-soul.md"
     },

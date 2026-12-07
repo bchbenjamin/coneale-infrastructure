@@ -151,6 +151,25 @@ def test_reviewed_shared_skill_catalog_is_fully_deployed():
         assert relative in block, f"reviewed skill file omitted from production allowlist: {relative}"
     assert 'install -d -o root -g root -m 0755 "$(dirname "$api/$f")"' in installer
 
+def test_authoritative_oracle_soul_is_synchronized_and_deployed_atomically():
+    root=ROOT
+    installer=(root/"deployment/oracle/update-owner-controls.sh").read_text()
+    core=(root/"deployment/oracle/install-core.sh").read_text()
+    unit=(root/"deployment/systemd/personal-ai-mcp.service").read_text()
+    helper=(root/"deployment/oracle/sync-owner-soul.py").read_text()
+    assert "deployment/oracle/sync-owner-soul.py" in installer
+    assert "deployment/oracle/coneale-owner-soul-sync.service" in installer
+    assert "deployment/oracle/coneale-owner-soul-sync.path" in installer
+    assert "deployment/systemd/personal-ai-mcp.service" in installer
+    assert "coneale-owner-soul-sync.service" in core
+    assert "enable --now coneale-owner-soul-sync.path" in core
+    assert "Requires=personal-ai-api.service coneale-owner-soul-sync.service" in unit
+    assert "ProtectHome=true" in unit
+    assert "SOURCE = pathlib.Path(\"/home/opc/.hermes-pi/SOUL.md\")" in helper
+    assert "DESTINATION = pathlib.Path(\"/var/lib/pai-mcp/owner/SOUL.md\")" in helper
+    assert "os.replace(temp_name, DESTINATION)" in helper
+    assert "st_nlink != 1" in helper and "MAX_BYTES = 12_000" in helper
+
 def test_custom_registry_release_preserves_distinct_credentials_and_readiness():
     installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()
     for path in ("mcp-registry-key","mcp-registry-broker-token","mcp-upstream.js","mcp-registry.js","pai_mcp/integrations.py"):

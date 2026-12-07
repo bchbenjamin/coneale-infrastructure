@@ -125,7 +125,14 @@ chmod 0640 "$CONF/"{api,mcp}.env
 phase=services
 install -m 0644 "$INSTALL/deployment/oracle/personal-ai-api.service" /etc/systemd/system/personal-ai-api.service
 install -m 0644 "$INSTALL/deployment/systemd/personal-ai-mcp.service" /etc/systemd/system/personal-ai-mcp.service
+install -d -o root -g root -m 0755 /usr/local/libexec
+install -m 0750 "$INSTALL/deployment/oracle/sync-owner-soul.py" /usr/local/libexec/coneale-sync-owner-soul.py
+install -m 0644 "$INSTALL/deployment/oracle/coneale-owner-soul-sync.service" /etc/systemd/system/coneale-owner-soul-sync.service
+install -m 0644 "$INSTALL/deployment/oracle/coneale-owner-soul-sync.path" /etc/systemd/system/coneale-owner-soul-sync.path
+install -d -o root -g pai-mcp -m 0750 /var/lib/pai-mcp/owner
 systemctl daemon-reload
+systemctl start coneale-owner-soul-sync.service
+systemctl enable --now coneale-owner-soul-sync.path
 systemctl enable --now personal-ai-api.service personal-ai-mcp.service
 phase=verification
 for attempt in {1..20}; do

@@ -1,7 +1,7 @@
 [Unit]
 Description=Coneale MCP Protocol Adapter (legacy unit name)
-After=personal-ai-api.service
-Requires=personal-ai-api.service
+After=personal-ai-api.service coneale-owner-soul-sync.service
+Requires=personal-ai-api.service coneale-owner-soul-sync.service
 StartLimitIntervalSec=10min
 StartLimitBurst=5
 

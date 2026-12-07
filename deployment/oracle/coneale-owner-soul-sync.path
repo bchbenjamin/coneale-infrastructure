@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch the authoritative Oracle owner SOUL file
+
+[Path]
+PathChanged=/home/opc/.hermes-pi/SOUL.md
+Unit=coneale-owner-soul-sync.service
+
+[Install]
+WantedBy=multi-user.target

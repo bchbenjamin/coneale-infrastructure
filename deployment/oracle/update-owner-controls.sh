@@ -116,6 +116,9 @@ api_files=(
 executor_file=deployment/oracle/maintenance-executor.py
 executor_unit=deployment/oracle/coneale-maintenance-executor.service
 [[ -f "$stage/$executor_file" && ! -L "$stage/$executor_file" && -f "$stage/$executor_unit" && ! -L "$stage/$executor_unit" ]] || { echo 'Reviewed release must include the constrained maintenance executor and unit.' >&2; exit 1; }
+for f in deployment/oracle/sync-owner-soul.py deployment/oracle/coneale-owner-soul-sync.service deployment/oracle/coneale-owner-soul-sync.path deployment/systemd/personal-ai-mcp.service; do
+ [[ -f "$stage/$f" && ! -L "$stage/$f" ]] || { echo "Reviewed release is missing required owner-profile component: $f" >&2; exit 1; }
+done
 auth_files=(approval-bridge.js same-bot-relay.js interaction-ui.js policy.js mcp-upstream.js mcp-registry.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
@@ -192,6 +195,9 @@ backup=$(mktemp -d /var/backups/hermes-owner-controls.XXXXXX)
 chmod 700 "$backup"
 paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
 paths+=("$maintenanceenv" /etc/hermes-auth/mcp-registry-key /etc/hermes-auth/mcp-registry-broker-token /etc/personal-ai/mcp-registry-broker-token)
+paths+=(/usr/local/libexec/coneale-sync-owner-soul.py /etc/systemd/system/coneale-owner-soul-sync.service /etc/systemd/system/coneale-owner-soul-sync.path /etc/systemd/system/personal-ai-mcp.service /var/lib/pai-mcp/owner/SOUL.md)
+owner_soul_path_was_enabled=0
+systemctl is-enabled --quiet coneale-owner-soul-sync.path && owner_soul_path_was_enabled=1 || true
 relay_state=/var/lib/hermes-auth/same-bot-approvals.json
 if [[ -f "$relay_state" && ! -L "$relay_state" ]]; then cp -a --parents "$relay_state" "$backup"; fi
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
@@ -255,6 +261,7 @@ rollback() {
   if [[ "$issued" == 1 ]]; then
    runuser -u pai-api -- env PAI_DB_PATH="$db" PYTHONPATH="$api" "$api/.venv/bin/python" -m personal_ai_api.cli revoke-client --client-id "$client" >/dev/null
   fi
+  systemctl daemon-reload || true
   local restore_ok=1
   if [[ -z "$approved_task_id" ]]; then
    systemctl disable --now coneale-maintenance-executor.service >/dev/null 2>&1 || true
@@ -268,7 +275,7 @@ rollback() {
   systemctl restart personal-ai-mcp.service || restore_ok=0
   systemctl reset-failed hermes-auth.service || restore_ok=0
   systemctl restart hermes-auth.service || restore_ok=0
-  systemctl daemon-reload || restore_ok=0
+  if [[ "$owner_soul_path_was_enabled" == 1 ]]; then systemctl enable --now coneale-owner-soul-sync.path || restore_ok=0; else systemctl disable --now coneale-owner-soul-sync.path >/dev/null 2>&1 || true; fi
   if [[ "$executor_was_enabled" == 1 ]]; then systemctl enable coneale-maintenance-executor.service || restore_ok=0; fi
   if [[ "$executor_was_active" == 1 && -z "$approved_task_id" ]]; then systemctl restart coneale-maintenance-executor.service || restore_ok=0; fi
   local ready=0
@@ -396,6 +403,17 @@ for f in "${api_files[@]}"; do
  install -d -o root -g root -m 0755 "$(dirname "$api/$f")"
  install -o root -g root -m 0644 "$stage/$f" "$api/$f"
 done
+install -d -o root -g root -m 0755 /usr/local/libexec
+install -o root -g root -m 0750 "$stage/deployment/oracle/sync-owner-soul.py" /usr/local/libexec/coneale-sync-owner-soul.py
+install -d -o root -g root -m 0755 /etc/systemd/system
+install -o root -g root -m 0644 "$stage/deployment/oracle/coneale-owner-soul-sync.service" /etc/systemd/system/coneale-owner-soul-sync.service
+install -o root -g root -m 0644 "$stage/deployment/oracle/coneale-owner-soul-sync.path" /etc/systemd/system/coneale-owner-soul-sync.path
+install -o root -g root -m 0644 "$stage/deployment/systemd/personal-ai-mcp.service" /etc/systemd/system/personal-ai-mcp.service
+install -d -o root -g pai-mcp -m 0750 /var/lib/pai-mcp/owner
+systemctl daemon-reload
+systemctl start coneale-owner-soul-sync.service
+systemctl enable --now coneale-owner-soul-sync.path >/dev/null
+[[ -f /var/lib/pai-mcp/owner/SOUL.md && ! -L /var/lib/pai-mcp/owner/SOUL.md && $(stat -c '%u:%g:%a' /var/lib/pai-mcp/owner/SOUL.md) == "0:$(getent group pai-mcp | cut -d: -f3):640" ]]
 install -o root -g root -m 0750 "$stage/$executor_file" /usr/local/libexec/coneale-maintenance-executor.py
 install -o root -g root -m 0644 "$stage/$executor_unit" /etc/systemd/system/coneale-maintenance-executor.service
 systemctl daemon-reload

@@ -33,11 +33,15 @@ def test_all_registered_skills_have_pinned_files(monkeypatch):
     monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read"]})
     rows=json.loads((ROOT/"pai_mcp/capability_catalog.json").read_text())["capabilities"]
     skills=[r["id"] for r in rows if r["kind"]=="skill"]
-    assert len(skills)==20
+    assert len(skills)==27
     for name in skills:
         data=m.read_shared_skill(name)
         assert data["text"].startswith("---")
         info=json.loads(m.read_shared_skill(name,"UPSTREAM.json")["text"])
+        if info.get("kind")=="coneale-authored-adapter":
+            import hashlib
+            assert hashlib.sha256(data["text"].encode()).hexdigest()==info["sha256"]
+            continue
         if name=="study-notes":
             assert info["original_prompt"]=="not recovered verbatim"
             assert m.read_shared_skill(name,"reference/workflow.md")["text"]
@@ -56,3 +60,17 @@ def test_all_registered_skills_have_pinned_files(monkeypatch):
             assert "hooks:" not in data["text"].split("---")[1]
     with pytest.raises(ValueError):
         m.read_shared_skill("awesome-claude-skills")
+
+
+def test_native_design_and_engineering_skills_are_discoverable(monkeypatch):
+    monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read"]})
+    for name in ("claude-design","popular-web-designs","systematic-debugging","dogfood","humanizer","coneale-project-audit","coneale-branch-finish"):
+        rows=m.discover_addons(name)["addons"]
+        assert any(row["id"]==name and "read_shared_skill" in row["tools"] for row in rows)
+        assert m.read_shared_skill(name)["text"].startswith("---")
+    import hashlib
+    for name in ("claude-design","popular-web-designs","systematic-debugging","dogfood","humanizer"):
+        info=json.loads(m.read_shared_skill(name,"UPSTREAM.json")["text"])
+        content=(ROOT/"pai_mcp/shared_skills"/name/"reference/upstream.md").read_bytes()
+        assert hashlib.sha256(content).hexdigest()==info["sha256"]
+        assert hashlib.sha1(b"blob "+str(len(content)).encode()+b"\0"+content).hexdigest()==info["blob"]

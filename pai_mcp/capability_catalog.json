@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-11-30",
+  "as_of": "2026-12-07",
   "description": "Reviewed inventory, not a live health report. Availability depends on the deployed version, node and caller scopes. Oracle is control-plane-only; all development and execution use eligible workers.",
   "capabilities": [
     {
@@ -424,6 +424,79 @@
         "active configured reasoning model"
       ],
       "doc": "docs/deployment/study-notes.md"
+    },
+    {
+      "id": "claude-design",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; pinned native Hermes reference",
+      "state": "reviewed-shared-reference",
+      "dependencies": [
+        "NousResearch/hermes-agent@caafe5389ae5"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "popular-web-designs",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; pinned native Hermes reference",
+      "state": "reviewed-shared-reference",
+      "dependencies": [
+        "NousResearch/hermes-agent@caafe5389ae5"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "systematic-debugging",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; pinned native Hermes reference",
+      "state": "reviewed-shared-reference",
+      "dependencies": [
+        "NousResearch/hermes-agent@caafe5389ae5"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "dogfood",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; pinned native Hermes reference",
+      "state": "reviewed-shared-reference",
+      "dependencies": [
+        "NousResearch/hermes-agent@caafe5389ae5"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "humanizer",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; pinned native Hermes reference",
+      "state": "reviewed-shared-reference",
+      "dependencies": [
+        "NousResearch/hermes-agent@caafe5389ae5"
+      ],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "coneale-project-audit",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; matching owner-approved native adapter",
+      "state": "reviewed-shared-reference",
+      "dependencies": [],
+      "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "coneale-branch-finish",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; matching owner-approved native adapter",
+      "state": "reviewed-shared-reference",
+      "dependencies": [],
+      "doc": "docs/deployment/skill-stack.md"
     }
   ]
 }

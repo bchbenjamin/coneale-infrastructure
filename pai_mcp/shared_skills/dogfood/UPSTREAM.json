@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/NousResearch/hermes-agent",
+  "commit": "caafe5389ae585ef77387a962aee05b1bcf17029",
+  "path": "skills/software-development/dogfood/SKILL.md",
+  "blob": "3a37e6834db047ae4250b712f39c07e2be34dcf4",
+  "sha256": "b0c93d87d160da63ad489743880bdcee634ccb7f5b68c15a668ef80048b37916",
+  "kind": "pinned-upstream-reference"
+}

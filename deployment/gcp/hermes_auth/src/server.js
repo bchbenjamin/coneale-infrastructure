@@ -313,7 +313,7 @@ function approvalFailure(ctx,reason,selected,status=403) {
 }
 function adminPage(ctx, error='', status=200) {
   const body=loginBody('grant-manager',error).replace('/pi/auth/interaction/grant-manager/login','/pi/auth/sessions/login');
-  return ownerPage(ctx,{title:'Manage sessions',subtitle:'Verify your identity.',body,status});
+  return ownerPage(ctx,{title:'Sign in to Coneale',subtitle:'Verify your identity to manage connected apps and sessions.',body,status});
 }
 function durationOptions() {
   return DURATIONS.map((s,i)=>'<option value="'+s+'">'+['1 hour','1 day','7 days','30 days','90 days'][i]+'</option>').join('');

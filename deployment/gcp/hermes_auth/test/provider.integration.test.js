@@ -399,7 +399,7 @@ test('owner session manager requires authenticated cookie and CSRF', async () =>
  const page=await call('/pi/auth/sessions');
  assert.equal(page.status,200);
  const html=await page.text();
- assert.match(html,/Manage sessions/);
+ assert.match(html,/Sign in to Coneale/);
  assert.match(html,/\/pi\/auth\/sessions\/login/);
  const csrf=html.match(/name="csrf" value="([^"]+)"/)[1];
  assert.equal((await call('/pi/auth/sessions/change',{csrf,operation:'revoke',grant:'x'})).status,403);
@@ -412,7 +412,7 @@ test('owner session manager requires authenticated cookie and CSRF', async () =>
  assert.equal((await call('/pi/auth/sessions/change',{csrf:'forged',operation:'revoke',grant:'x'})).status,403);
  const current=managerHtml.match(/name="csrf" value="([^"]+)"/)[1];
  assert.equal((await call('/pi/auth/sessions/logout',{csrf:current})).status,303);
- assert.match(await (await call('/pi/auth/sessions')).text(),/Manage sessions/);
+ assert.match(await (await call('/pi/auth/sessions')).text(),/Sign in to Coneale/);
 });
 
 test('legacy owner portal is read-only; owner decisions use Telegram buttons only',async()=>{

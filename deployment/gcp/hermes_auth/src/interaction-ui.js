@@ -11,19 +11,65 @@ const CSS = `
 .permission-check{display:flex;align-items:flex-start;gap:12px;margin:0}.permission-check input{width:20px;min-height:20px;height:20px;flex:0 0 20px;padding:0;accent-color:var(--accent);margin-top:3px}.permission-check span{display:grid;gap:4px}.permission-check small{color:var(--muted);font-weight:400}.approval-payload{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-height:65vh;overflow:auto;color:var(--white);background:var(--raised);padding:12px;border-radius:8px}
 :root{color-scheme:dark;--canvas:#000000;--card:#212121;--raised:#292929;--floating:#333333;--white:#ffffff;--muted:#999999;--border:rgba(229,231,235,.15);--accent:#0075ff;--font:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 *{box-sizing:border-box}html{min-height:100%;background:var(--canvas)}body{margin:0;color:var(--muted);font:400 14px/1.5 var(--font);letter-spacing:-.14px}main{max-width:520px;margin:0 auto;padding:40px 24px 32px}.brand{display:flex;gap:12px;align-items:center;color:var(--white);font-size:20px;font-weight:500;margin-bottom:32px}.mark{display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--border);border-radius:10px;font-size:18px}.eyebrow{font-size:12px;text-transform:uppercase;letter-spacing:.08em;margin:0 0 12px}h1{font-size:40px;line-height:1.15;letter-spacing:-1.9px;font-weight:700;color:var(--white);margin:0 0 16px;overflow-wrap:anywhere}h1 span{display:block;color:var(--muted)}p{margin:0 0 16px}h2{font-size:20px;font-weight:500;line-height:1.33;color:var(--white);margin:0 0 12px}.panel{border:1px solid var(--border);border-radius:16px;background:var(--card);padding:20px;margin-top:24px}form{margin:0}label{display:block;color:var(--white);font-weight:500;margin:0 0 8px}input,select,button{font:inherit;letter-spacing:inherit}input,select{width:100%;min-width:0;min-height:48px;padding:12px;border:1px solid var(--border);border-radius:7px;background:var(--raised);color:var(--white);font-size:16px}input::placeholder{color:var(--muted)}.field{margin-bottom:16px}.hint{font-size:12px;margin:8px 0 0}button{min-height:44px;border:0;border-radius:7px;padding:12px 16px;font-weight:500;cursor:pointer;color:var(--white);background:var(--raised);width:100%}button.primary{background:var(--accent)}button.secondary{background:var(--raised);border:1px solid var(--border)}button:disabled{opacity:.65;cursor:wait}button:hover:not(:disabled){filter:brightness(1.1)}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.actions{display:grid;gap:8px;margin-top:20px}.permissions{list-style:none;padding:0;margin:0}.permissions li{display:grid;gap:4px;padding:12px 0;border-bottom:1px solid var(--border)}.permissions li:last-child{border-bottom:0}.permissions strong{font-weight:500;color:var(--white)}.permissions code{font:400 12px/1.5 var(--font);overflow-wrap:anywhere}.notice{padding:12px;border:1px solid var(--border);border-radius:10px;margin:16px 0;background:var(--raised)}footer{margin-top:24px;font-size:12px;overflow-wrap:anywhere}.error{border-left:3px solid var(--white);padding:8px 12px;background:var(--raised);margin:0 0 16px;color:var(--white)}a{color:var(--white);text-underline-offset:3px}.status{min-height:20px;margin:8px 0 0;font-size:12px}[hidden]{display:none!important}@media(min-width:640px){main{padding-top:64px}}@media(max-width:360px){main{padding:24px 16px}h1{font-size:32px;letter-spacing:-1.2px}.panel{padding:16px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+/* Coneale authentication: Morphic tokens, restrained motion, no remote assets. */
+.login-layout{--ease-out:cubic-bezier(.22,1,.36,1);max-width:1080px;min-height:100svh;display:grid;align-content:center;gap:0;padding:40px 24px;position:relative}
+.login-layout .identity{max-width:490px}
+.login-layout .brand{margin-bottom:40px;gap:12px;font-weight:600;letter-spacing:-.6px}
+.login-layout .mark{width:40px;height:40px;border-radius:13px;background:linear-gradient(145deg,#333,#151515);border-color:rgba(229,231,235,.23);font-size:22px;font-weight:600;box-shadow:inset 0 1px rgba(255,255,255,.09)}
+.login-layout .eyebrow{color:#b5b5b5;display:flex;align-items:center;gap:8px;letter-spacing:.12em;font-size:11px;font-weight:600;margin-bottom:16px}
+.login-layout .eyebrow:before{content:"";width:16px;height:1px;background:var(--muted)}
+.login-layout h1{font-size:clamp(36px,5vw,52px);letter-spacing:-.055em;line-height:1.08;margin-bottom:24px}
+.login-layout h1 span{font-size:clamp(16px,2vw,20px);letter-spacing:-.025em;line-height:1.45;font-weight:400;margin-top:14px}
+.login-layout .panel{background:linear-gradient(155deg,#212121,#151515);border:1px solid rgba(229,231,235,.17);border-radius:24px;padding:clamp(20px,4vw,32px);margin:0;box-shadow:0 24px 64px rgba(0,0,0,.35)}
+.login-layout .field{margin-bottom:20px}
+.login-layout label{font-size:13px;font-weight:600;margin-bottom:8px}
+.login-layout input,.login-layout select{background:#101010;border-color:rgba(229,231,235,.18);border-radius:12px;min-height:52px;padding:13px 14px;transition:border-color 160ms ease,background-color 160ms ease,box-shadow 180ms ease}
+.login-layout input:focus,.login-layout select:focus{border-color:var(--accent);background:#171717;box-shadow:0 0 0 3px rgba(0,117,255,.16)}
+.login-layout input::placeholder{color:#999}
+.login-layout button.primary{position:relative;min-height:52px;border-radius:12px;background:#0068df;transition:transform 150ms var(--ease-out),background-color 150ms ease,box-shadow 150ms ease;box-shadow:inset 0 1px rgba(255,255,255,.16);font-weight:600}
+.login-layout button.primary:hover:not(:disabled){background:#006fef;filter:none}
+.login-layout button.primary:active:not(:disabled){transform:scale(.98)}
+.login-layout form[aria-busy="true"] button.primary:after{content:"";display:inline-block;width:12px;height:12px;border:2px solid rgba(255,255,255,.4);border-top-color:white;border-radius:50%;margin-left:10px;vertical-align:-2px;animation:login-spin .75s linear infinite}
+.login-layout .status{min-height:0;margin:0;color:#b5b5b5}
+.login-layout .status:not(:empty){min-height:20px;margin-top:12px}
+.login-layout footer{margin-top:16px;color:#a8a8a8;font-size:12px}
+.login-layout .error{border-radius:8px;background:#292929}
+
+.login-layout .method-field{border:0;padding:0;min-width:0;margin:0 0 20px}
+.login-layout .method-field legend{font-size:13px;font-weight:600;color:var(--white);padding:0;margin:0 0 8px}
+.login-layout .method-options{position:relative;isolation:isolate;display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#101010;padding:4px;border:1px solid rgba(229,231,235,.15);border-radius:13px}
+.login-layout .method-options:before{content:"";position:absolute;z-index:-1;top:4px;bottom:4px;left:4px;width:calc((100% - 12px)/2);border-radius:9px;background:#333;box-shadow:inset 0 0 0 1px rgba(229,231,235,.12);transition:transform 240ms var(--ease-out)}
+.login-layout .method-options:has(input[value="password"]:checked):before{transform:translateX(calc(100% + 4px))}
+.login-layout .method-options label{position:relative;display:grid;place-items:center;min-height:44px;min-width:0;margin:0;cursor:pointer;border-radius:9px;color:#b5b5b5;transition:color 160ms ease}
+.login-layout .method-options label:has(input:checked){color:white}
+.login-layout .method-options label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.login-layout .method-options input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;padding:0;border:0}
+.login-layout .method-options label:active span{transform:scale(.97)}
+.login-layout .method-options span{transition:transform 120ms ease;text-align:center}
+@media(prefers-reduced-motion:reduce){.login-layout .method-options:before{transition:none}.login-layout .method-options label:active span{transform:none}}
+
+@keyframes login-enter{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+@keyframes login-spin{to{transform:rotate(360deg)}}
+@media(min-width:800px){.login-layout{grid-template-columns:minmax(0,1fr) minmax(320px,440px);column-gap:clamp(40px,7vw,100px);padding:64px 40px;align-items:center}.login-layout .identity{grid-column:1;grid-row:1/3}.login-layout .panel{grid-column:2;grid-row:1}.login-layout footer{grid-column:2;grid-row:2}}
+@media(max-width:799px){.login-layout{max-width:460px}.login-layout .brand{margin-bottom:28px}}
+@media(max-height:600px){.login-layout{align-content:start;padding-top:24px;padding-bottom:24px}}
+@media(prefers-reduced-motion:no-preference){.login-layout .identity{animation:login-enter 360ms var(--ease-out) both}.login-layout .panel{animation:login-enter 400ms var(--ease-out) 35ms both}.login-layout footer{animation:login-enter 300ms var(--ease-out) 75ms both}}
+@media(prefers-reduced-motion:reduce){.login-layout *{animation:none!important;transition:none!important}.login-layout button.primary:active:not(:disabled){transform:none}}
+
 `;
 const SCRIPT = `
 const form=document.querySelector('form[data-login]');
 if(form){
- const method=form.querySelector('[name=method]'),email=form.querySelector('[name=email]'),cred=form.querySelector('[name=credential]'),label=document.getElementById('credential-label'),emailField=document.getElementById('email-field');
+ const method=form.elements.namedItem('method'),email=form.querySelector('[name=email]'),cred=form.querySelector('[name=credential]'),label=document.getElementById('credential-label'),emailField=document.getElementById('email-field');
  function sync(clear){const totp=method.value==='totp';emailField.hidden=totp;email.required=!totp;cred.type=totp?'text':'password';cred.inputMode=totp?'numeric':'text';cred.autocomplete=totp?'one-time-code':'current-password';cred.maxLength=totp?6:1024;cred.placeholder=totp?'6-digit code':'Password';label.textContent=totp?'Authenticator code':'Password';if(totp)cred.pattern='[0-9]{6}';else cred.removeAttribute('pattern');if(clear)cred.value='';}
- method.addEventListener('change',()=>sync(true));sync(false);
+ const panel=form.closest('.panel');let panelMotion,fieldMotion,emailMotion;
+ form.addEventListener('change',event=>{if(event.target.name!=='method')return;const start=panel?.getBoundingClientRect().height;panelMotion?.cancel();fieldMotion?.cancel();emailMotion?.cancel();sync(true);if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&panel?.animate){const end=panel.getBoundingClientRect().height,field=cred.closest('.field');if(start!==end)panelMotion=panel.animate([{height:start+'px',overflow:'clip'},{height:end+'px',overflow:'clip'}],{duration:260,easing:'cubic-bezier(.22,1,.36,1)'});if(field?.animate)fieldMotion=field.animate([{opacity:.75,transform:'translateY(3px)'},{opacity:1,transform:'translateY(0)'}],{duration:180,easing:'cubic-bezier(.22,1,.36,1)'});if(!emailField.hidden&&emailField.animate)emailMotion=emailField.animate([{opacity:0,transform:'translateY(-3px)'},{opacity:1,transform:'translateY(0)'}],{duration:200,easing:'ease-out'});}});sync(false);
 }
 for(const f of document.querySelectorAll('form')){
  const b=f.querySelector('button[type=submit]'),original=b?.textContent;
  let timer;
- f.addEventListener('submit',()=>{if(b){b.disabled=true;b.textContent=b.dataset.pending||'Continuing…';}const status=document.getElementById('status');if(status){status.textContent='Processing your request…';clearTimeout(timer);timer=setTimeout(()=>{status.textContent='The authorization is taking longer than expected. If it does not complete, return to the requesting application and start a new sign-in. Do not submit this request twice.';},20000);}});
- window.addEventListener('pageshow',event=>{if(event.persisted){clearTimeout(timer);if(b){b.disabled=false;b.textContent=original;}const status=document.getElementById('status');if(status)status.textContent='';}});
+ f.addEventListener('submit',()=>{f.setAttribute('aria-busy','true');if(b){b.disabled=true;b.textContent=b.dataset.pending||'Continuing…';}const status=document.getElementById('status');if(status){status.textContent='Processing your request…';clearTimeout(timer);timer=setTimeout(()=>{status.textContent='The authorization is taking longer than expected. If it does not complete, return to the requesting application and start a new sign-in. Do not submit this request twice.';},20000);}});
+ window.addEventListener('pageshow',event=>{if(event.persisted){f.removeAttribute('aria-busy');clearTimeout(timer);if(b){b.disabled=false;b.textContent=original;}const status=document.getElementById('status');if(status)status.textContent='';}});
 }
 `;
 const LABELS = {
@@ -48,7 +94,7 @@ const LABELS = {
  'offline_access':['Maintain access','Allow renewal of access without signing in every time.'],
 };
 export function loginBody(uid, error='') {
-  return `<div class="panel">${error ? '<p class="error" role="alert">'+escapeHtml(error)+'</p>' : ''}<form data-login method="post" action="/pi/auth/interaction/${encodeURIComponent(uid)}/login"><input type="hidden" name="csrf" value="{{CSRF}}"><div class="field"><label for="method">Sign-in method</label><select id="method" name="method"><option value="totp">Authenticator code</option><option value="password">Email and password</option></select></div><div class="field" id="email-field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" placeholder="Owner email"></div><div class="field"><label id="credential-label" for="credential">Password or authenticator code</label><input id="credential" name="credential" type="password" autocomplete="current-password" required maxlength="1024"></div><button class="primary" type="submit" data-pending="Signing in…">Continue</button><p id="status" class="status" role="status"></p></form></div><footer>Private owner access · Credentials stay with Coneale.</footer>`;
+  return `<div class="panel">${error ? '<p class="error" role="alert">'+escapeHtml(error)+'</p>' : ''}<form data-login method="post" action="/pi/auth/interaction/${encodeURIComponent(uid)}/login"><input type="hidden" name="csrf" value="{{CSRF}}"><fieldset class="field method-field"><legend>Sign-in method</legend><div class="method-options"><label><input type="radio" name="method" value="totp" checked><span>Authenticator</span></label><label><input type="radio" name="method" value="password"><span>Password</span></label></div></fieldset><div class="field" id="email-field"><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" placeholder="Owner email"></div><div class="field"><label id="credential-label" for="credential">Password or authenticator code</label><input id="credential" name="credential" type="password" autocomplete="current-password" required maxlength="1024"></div><button class="primary" type="submit" data-pending="Signing in…">Continue</button><p id="status" class="status" role="status"></p></form></div><footer>Private owner access · Credentials stay with Coneale.</footer>`;
 }
 export function consentBody(uid, client, scopes, {clientId='', implicitRefresh=false}={}) {
   const items=scopes.map(scope=>{
@@ -67,5 +113,5 @@ export function renderInteraction({title,subtitle,body,csrf='',clientId=''}) {
   // interpolate an arbitrary request-supplied redirect URI into CSP.
   const callback = clientId === 'portfolio-admin' ? PORTFOLIO_REDIRECT : clientId === 'portfolio-agent' ? PORTFOLIO_AGENT_REDIRECT : 'https://chatgpt.com';
   const policy=`default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; form-action 'self' ${callback}; base-uri 'none'; frame-ancestors 'none'`;
-  return {policy,html:`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>${escapeHtml(title)} · Coneale</title><style nonce="${nonce}">${CSS}</style></head><body><main><div class="brand"><span class="mark" aria-hidden="true">C</span>Coneale</div><p class="eyebrow">Private identity</p><h1>${escapeHtml(title)}${subtitle?'<span>'+escapeHtml(subtitle)+'</span>':''}</h1>${body.replaceAll('{{CSRF}}',escapeHtml(csrf))}</main><script nonce="${nonce}">${SCRIPT}</script></body></html>`};
+  return {policy,html:`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>${escapeHtml(title)} · Coneale</title><style nonce="${nonce}">${CSS}</style></head><body><main${body.includes('form data-login')?' class="login-layout"':''}><header class="identity"><div class="brand"><span class="mark" aria-hidden="true">C</span>Coneale</div><p class="eyebrow">Private identity</p><h1>${escapeHtml(title)}${subtitle?'<span>'+escapeHtml(subtitle)+'</span>':''}</h1></header>${body.replaceAll('{{CSRF}}',escapeHtml(csrf))}</main><script nonce="${nonce}">${SCRIPT}</script></body></html>`};
 }

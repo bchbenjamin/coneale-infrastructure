@@ -1,0 +1,19 @@
+[Unit]
+Description=Publish the bounded Oracle owner SOUL to the isolated MCP service
+After=local-fs.target
+Before=personal-ai-mcp.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /usr/local/libexec/coneale-sync-owner-soul.py
+UMask=0077
+ProtectSystem=strict
+ProtectHome=read-only
+ReadOnlyPaths=/home/opc/.hermes-pi/SOUL.md
+ReadWritePaths=/var/lib/pai-mcp/owner
+PrivateTmp=true
+NoNewPrivileges=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX

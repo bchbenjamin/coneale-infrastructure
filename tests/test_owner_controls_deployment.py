@@ -135,7 +135,21 @@ def test_study_guidance_is_in_approved_installer():
     for name in ("SKILL.md","UPSTREAM.json","reference/notes-prompt.md","reference/workflow.md"):
         path="pai_mcp/shared_skills/study-notes/"+name
         assert path in installer and (ROOT/path).is_file()
-    assert "pai_mcp/shared_skills/study-notes/*" in installer
+    assert 'install -d -o root -g root -m 0755 "$(dirname "$api/$f")"' in installer
+
+def test_reviewed_shared_skill_catalog_is_fully_deployed():
+    installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()
+    block=installer.split("api_files=(",1)[1].split("\n)",1)[0]
+    skills=(ROOT/"pai_mcp/shared_skills")
+    expected=[]
+    for name in (
+        "claude-design", "coneale-branch-finish", "coneale-project-audit",
+        "dogfood", "humanizer", "popular-web-designs", "systematic-debugging",
+    ):
+        expected.extend(p.relative_to(ROOT).as_posix() for p in sorted((skills/name).rglob("*")) if p.is_file())
+    for relative in expected:
+        assert relative in block, f"reviewed skill file omitted from production allowlist: {relative}"
+    assert 'install -d -o root -g root -m 0755 "$(dirname "$api/$f")"' in installer
 
 def test_custom_registry_release_preserves_distinct_credentials_and_readiness():
     installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()

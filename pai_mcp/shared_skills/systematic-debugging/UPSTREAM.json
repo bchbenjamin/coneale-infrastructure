@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/NousResearch/hermes-agent",
+  "commit": "caafe5389ae585ef77387a962aee05b1bcf17029",
+  "path": "skills/software-development/systematic-debugging/SKILL.md",
+  "blob": "275746e7bb9bf0ed4cc45a9284f3a6277894fd4e",
+  "sha256": "bd480f51a2e9969c88544003c30b7539b7df0b7358703f99b0495514c2dd878a",
+  "kind": "pinned-upstream-reference"
+}

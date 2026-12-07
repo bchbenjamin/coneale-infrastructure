@@ -67,3 +67,18 @@ Awesome Claude Skills catalog or automatically update executable packages.
 See [frontend design stack](design-stack.md) for three additional pinned design entries and verified local catalog search.
 
 See [skill backup and migration](skill-backup.md) for the private native skill snapshot and tested restoration.
+
+
+## Native/shared skill parity (2026-12-07)
+
+Additions: claude-design, popular-web-designs, systematic-debugging, dogfood,
+humanizer and the two Coneale repository-maintenance adapters. The five
+built-ins match the pinned Hermes revision by Git blob hash. Their shared
+adapters retain the original text as a bounded reference; only approved
+markdown is exposed. Custom adapters match the approved native files.
+Native installation alone is not external publication: every subsequent
+installation must review the skill, add its approved entry and provenance
+to the shared catalog, run the registry tests and verify actual authenticated
+client tool discovery and reading after deployment. Do not publish entire
+private profiles, credentials, scripts or session data. Do not treat tool
+registration on the server as proof that ChatGPT refreshed its connector.

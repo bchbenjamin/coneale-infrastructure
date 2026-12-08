@@ -167,12 +167,27 @@ def submit_task(
         if _SECRET_ASSIGNMENT.search(payload_text) or _SECRET_ASSIGNMENT.search(reason) or _SECRET_ASSIGNMENT.search(consequences):
             raise HTTPException(400, "Approval payload must reference managed secrets, not contain credentials")
         if not reason:
-            reason = f"Client {client['client_id']} requested {body.operation} on {body.target_node}; no more specific reason was supplied."
+            if body.operation == OPERATION and body.payload.get("action") == "deploy_coneale_tasks":
+                reason = (
+                    "Deploy the reviewed Coneale Tasks release "
+                    f"{body.payload['revision']} from native-preview run "
+                    f"{body.payload['workflow_run_id']} using artifact "
+                    f"{body.payload['artifact']} with SHA-256 "
+                    f"{body.payload['artifact_sha256']}"
+                )
+            else:
+                reason = f"Client {client['client_id']} requested {body.operation} on {body.target_node}; no more specific reason was supplied."
         if not consequences:
             if body.operation in {"exec", "shell"}:
                 consequences = "Executes the exact reviewed command on the selected worker; it may change files or system state."
             elif body.operation == "service_restart":
                 consequences = "Restarts the named service and may briefly interrupt applications that depend on it."
+            elif body.operation == OPERATION and body.payload.get("action") == "deploy_coneale_tasks":
+                consequences = (
+                    "Updates only the existing Coneale Tasks application on its separate Oracle VM. "
+                    "The installer creates a verified SQLite backup and automatically restores the previous "
+                    "application release if startup, OAuth discovery, MCP authentication, revision, or database checks fail."
+                )
             elif body.operation == OPERATION:
                 consequences = "Applies the exact reviewed release to the Oracle control plane; service interruption is possible and health checks determine rollback."
             else:

@@ -121,6 +121,9 @@ def test_coneale_tasks_deployment_is_bound_to_one_reviewed_artifact(tmp_path,mon
         assert response.status_code==202,response.text
         task=response.json()
         assert task["status"]=="approval_required"
+        assert action["revision"] in task["approval_reason"]
+        assert action["artifact_sha256"] in task["approval_reason"]
+        assert "separate Oracle VM" in task["approval_consequences"]
         assert "Approve and Reject buttons" in task["approval_message"]
         assert "No authenticator" in task["approval_message"]
         assert "owner_approval_url" not in task

@@ -62,7 +62,10 @@ def introspect_oauth_token(token: str) -> dict | None:
         method="POST",
     )
     try:
-        with urlopen(request, timeout=2.0) as response:
+        # Oracle's auth service may have a cold database connection after idle
+        # periods. A two-second deadline caused occasional false 503s for valid
+        # OAuth clients; keep this bounded while allowing that initialization.
+        with urlopen(request, timeout=5.0) as response:
             raw = response.read(16385)
             if len(raw) > 16384:
                 return None

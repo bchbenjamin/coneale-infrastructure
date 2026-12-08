@@ -13,7 +13,7 @@ from mcp.client.streamable_http import streamablehttp_client
 EXPECTED = {
     "list_nodes", "get_node_status", "submit_task", "get_task", "query_context",
     "client_capabilities", "read_context_document", "remember_context",
-    "list_integrations", "read_integration", "box_health_probe",
+    "list_integrations", "read_integration", "write_integration", "box_health_probe",
     "list_native_conversations", "read_native_conversation",
 }
 

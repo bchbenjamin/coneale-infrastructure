@@ -374,8 +374,8 @@ if(!testMode){
   }
 }
 const connectionsPath='/pi/auth/connections';
-const overviewPath='/pi/auth/overview';
-const ownerNavigation='<nav aria-label="Administration"><a href="'+overviewPath+'">Overview</a> · <a href="/pi/auth/sessions">Connected sessions</a> · <a href="'+connectionsPath+'">MCP connections</a> · <a href="/pi/auth/skills">Skills</a> · <a href="/pi/auth/approvals">Approvals</a></nav>';
+const overviewPath=connectionsPath+'?view=overview';
+const ownerNavigation='<nav aria-label="Administration"><a href="'+overviewPath+'">Overview</a> · <a href="/pi/auth/sessions">Connected sessions</a> · <a href="'+connectionsPath+'">MCP connections</a> · <a href="/pi/auth/connections?view=skills">Skills</a> · <a href="/pi/auth/approvals">Approvals</a></nav>';
 
 async function controllerResources(){
   const [memory,disk]=await Promise.all([readFile('/proc/meminfo','utf8'),statfs('/var/lib/hermes-auth')]);
@@ -398,7 +398,7 @@ async function loopbackProbe(url,status){
   }catch{return false;}
 }
 
-router.get('/auth/skills',async ctx=>{
+async function skillsPage(ctx){
   if(!adminActive(ctx)){ctx.redirect('/pi/auth/sessions');return;}
   let rows;
   try {
@@ -413,9 +413,9 @@ router.get('/auth/skills',async ctx=>{
     +escapeHtml(skill.scope||'Unspecified')+'</p></section>').join('');
   ownerPage(ctx,{title:'Shared skills',subtitle:rows.length+' entries in the deployed catalog',
     body:ownerNavigation+'<p>The catalog describes reviewed exposure. Use the MCP skill reader to verify retrieval. Native installation and client visibility are separate.</p>'+cards});
-});
+}
 
-router.get('/auth/overview',async ctx=>{
+async function overviewPage(ctx){
   if(!adminActive(ctx)){ctx.redirect('/pi/auth/sessions');return;}
   const responses=await Promise.allSettled([
     controllerResources(),approvalBridge?.api('/owner-overview'),
@@ -448,7 +448,9 @@ router.get('/auth/overview',async ctx=>{
     +panel('Workers',rows?'<ul>'+rows+'</ul>':'<p>'+(live?'No workers registered.':'Worker status unavailable.')+'</p>')
     +panel('Recent maintenance and failures',operations?'<ul>'+operations+'</ul>':'<p>'+(live?'No matching operations.':'Operation history unavailable.')+'</p>');
   ownerPage(ctx,{title:'Coneale overview',subtitle:'Controller, worker and authorization status.',body});
-});
+}
+router.get('/auth/overview',overviewPage);
+router.get('/auth/skills',skillsPage);
 async function connectionsPage(ctx,notice='',preview=[]){
   if(!adminActive(ctx)){ctx.redirect('/pi/auth/sessions');return;}
   if(!mcpRegistry)return ownerPage(ctx,{title:'MCP connections',subtitle:'Registry is unavailable',status:503,body:'<p>The encrypted connection store is not configured. No changes were made.</p><p><a href="/pi/auth/sessions">Connected sessions</a></p>'});
@@ -458,7 +460,11 @@ async function connectionsPage(ctx,notice='',preview=[]){
   const results=preview.length?'<section class="panel"><h2>Discovered tools</h2>'+preview.map(t=>'<p><strong>'+escapeHtml(t.name)+'</strong> — '+(t.read_only?'Read-only hint':'Not eligible')+'<br>'+escapeHtml(t.description)+'</p>').join('')+'<p>Review the upstream provider. Re-enter credentials and copy only trusted tool names to save.</p></section>':'';
   ownerPage(ctx,{title:'MCP connections',subtitle:'Coneale administration',body:ownerNavigation+'<p>Connect public HTTPS MCP services to an explicitly authorized Coneale client. Only reviewed read-only tools are eligible. Read-only metadata is not proof of safety; trust the upstream before enabling.</p>'+(notice?'<p role="status">'+escapeHtml(notice)+'</p>':'')+results+'<section class="panel"><h2>Add connection</h2><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}">'+fields+'<div class="actions"><button class="secondary" name="operation" value="discover">Discover tools</button><button class="primary" name="operation" value="add">Save reviewed connection</button></div></form><p class="hint">Credentials are not displayed after submission. OAuth upstreams and write tools are not supported in this version.</p></section>'+(rows||'<p>No custom connections configured.</p>')});
 }
-router.get('/auth/connections',ctx=>connectionsPage(ctx));
+router.get('/auth/connections',ctx=>{
+  if(ctx.query.view==='overview')return overviewPage(ctx);
+  if(ctx.query.view==='skills')return skillsPage(ctx);
+  return connectionsPage(ctx);
+});
 router.post('/auth/connections',async ctx=>{
   if(!adminActive(ctx)||!adminSameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)){ctx.status=403;return;}
   if(!mcpRegistry){ctx.status=503;return;}

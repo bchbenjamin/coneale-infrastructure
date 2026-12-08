@@ -412,7 +412,7 @@ test('owner session manager requires authenticated cookie and CSRF', async () =>
  const manager=await call('/pi/auth/sessions');
  const managerHtml=await manager.text();
  assert.match(managerHtml,/Connected sessions/);
- const overview=await call('/pi/auth/overview');
+ const overview=await call('/pi/auth/connections?view=overview');
  assert.equal(overview.status,200);
  const overviewHtml=await overview.text();
  assert.match(overviewHtml,/pi-fixture · online/);

@@ -82,3 +82,54 @@ def test_mcp_only_forwards_bounded_maintenance(monkeypatch):
     with pytest.raises(ValueError): m.submit_task("pi5","owner_maintenance",payload)
     with pytest.raises(PermissionError): m.submit_task("oracle","exec",{"argv":["hostname"]})
     assert len(calls)==1
+
+
+def test_coneale_tasks_deployment_is_bound_to_one_reviewed_artifact(tmp_path,monkeypatch):
+    from control_plane.storage import get_store
+    from personal_ai_api.auth import middleware
+    from personal_ai_api.server.app import app
+    monkeypatch.setenv("PAI_DB_PATH",str(tmp_path/"tasks-deployment.sqlite3"))
+    monkeypatch.setenv("PAI_BOOTSTRAP_TOKEN","fixture-admin")
+    store=get_store()
+    monkeypatch.setattr(middleware.token_manager,"store",store)
+    deployer=store.issue_token("fixture-tasks-deployer","external-brain","owner",{"deploy:execute"})
+    reader=store.issue_token("fixture-tasks-reader","external-brain","owner",{"nodes:read"})
+    headers={"Authorization":"Bearer "+deployer}
+    action={
+        "action":"deploy_coneale_tasks",
+        "repository":"bchbenjamin/coneale-tasks",
+        "revision":"c"*40,
+        "workflow_run_id":"47332355860",
+        "artifact":"coneale-tasks-native-preview-x64",
+        "artifact_sha256":"8"*64,
+    }
+    request={"target_node":"oracle","operation":"owner_maintenance","payload":action}
+    with TestClient(app) as client:
+        assert client.post("/v1/tasks",headers={"Authorization":"Bearer "+reader},json=request).status_code==403
+        bad_requests=(
+            {**action,"repository":"attacker/other"},
+            {**action,"artifact":"arbitrary.zip"},
+            {**action,"revision":"main"},
+            {**action,"workflow_run_id":"1;id"},
+            {**action,"artifact_sha256":"not-a-digest"},
+            {**action,"command":"arbitrary shell"},
+        )
+        for bad_action in bad_requests:
+            bad_request={**request,"payload":bad_action}
+            assert client.post("/v1/tasks",headers=headers,json=bad_request).status_code==400
+        response=client.post("/v1/tasks",headers=headers,json=request)
+        assert response.status_code==202,response.text
+        task=response.json()
+        assert task["status"]=="approval_required"
+        assert "Approve and Reject buttons" in task["approval_message"]
+        assert "No authenticator" in task["approval_message"]
+        assert "owner_approval_url" not in task
+        assert client.post(f"/v1/tasks/{task['task_id']}/approve",headers=headers).status_code==403
+        bridge=store.issue_token("owner-approval-bridge-fixture","admin","owner",{"tasks:approve"})
+        approved=client.post(f"/v1/tasks/{task['task_id']}/approve",headers={"Authorization":"Bearer "+bridge})
+        assert approved.status_code==200,approved.text
+        assert store.get_task(task["task_id"])["status"]=="queued"
+        claimed=store.claim_approved_maintenance()
+        assert claimed["task_id"]==task["task_id"]
+        assert claimed["payload"]==action
+        assert store.claim_approved_maintenance() is None

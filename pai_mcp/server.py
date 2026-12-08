@@ -200,7 +200,7 @@ def submit_task(
     High-impact tasks retain independent owner approval.
     Oracle Hermes is control-plane-only. Use enrolled workers for development,
     builds, tests and ordinary work. Never use SSH as a fallback to Oracle.
-    Production maintenance: owner_maintenance, node_id="oracle", payload={"action":"deploy_hermes_control_plane","release":"full reviewed Git SHA"}. Requires deploy:execute and a separate single-click owner approval in Telegram. The constrained executor installs only the approved main-branch release and rolls back if health checks fail.
+    Production maintenance: owner_maintenance, node_id="oracle". Control-plane upgrades use payload={"action":"deploy_hermes_control_plane","release":"full reviewed Git SHA"}. Coneale Tasks upgrades use exactly {"action":"deploy_coneale_tasks","repository":"bchbenjamin/coneale-tasks","revision":"full main SHA","workflow_run_id":"successful native-preview run ID","artifact":"coneale-tasks-native-preview-x64","artifact_sha256":"full SHA-256"}. Both require deploy:execute and the independent single-click Telegram owner approval. The executor verifies the exact release/artifact, backs up production state, performs health checks and rolls back on failure. It accepts no shell command.
     """
     _validate_task_payload(operation, payload)
     if operation == "owner_maintenance":

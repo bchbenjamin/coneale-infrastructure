@@ -24,7 +24,7 @@ import time
 from typing import Any
 
 from control_plane.audit.logger import AuditLogger
-from control_plane.owner_maintenance import ACTION, TARGET, validate_request
+from control_plane.owner_maintenance import ACTION, TASKS_ACTION, TARGET, validate_request
 from control_plane.storage import get_store
 
 LOG = logging.getLogger("coneale-maintenance-executor")
@@ -34,6 +34,8 @@ ALLOWED_DEPLOY_SCRIPT = "deployment/oracle/update-owner-controls.sh"
 POLL_SECONDS = 5
 MAX_SECONDS = 900
 SCRIPT_PATH = pathlib.Path(__file__)
+PI_SSH_KEY = pathlib.Path("/home/opc/.ssh/pai-pi-execution-ed25519")
+PI_KNOWN_HOSTS = pathlib.Path("/home/opc/.ssh/known_hosts")
 SAFE_INSTALL_FAILURE = re.compile(
     r"CONEALE_DEPLOYMENT_FAILURE phase=([a-zA-Z0-9_-]{1,40}) line=([0-9]{1,6}) status=([0-9]{1,3})"
 )
@@ -157,6 +159,64 @@ def stage_release(release: str) -> tuple[pathlib.Path, pathlib.Path, str]:
     return checkout, archive_path, digest
 
 
+def deploy_tasks_via_worker(payload: dict[str, Any]) -> dict[str, str]:
+    """Delegate only the fixed, approval-bound artifact flow to the Pi worker.
+
+    The Pi holds the existing GitHub Actions read authorization and SSH deploy
+    credential. The owner-approved Oracle executor chooses the exact run, SHA,
+    and digest; the fixed Pi script verifies them before invoking the existing
+    rollback-capable installer. No requester-provided shell is accepted.
+    """
+    if not PI_SSH_KEY.is_file() or PI_SSH_KEY.is_symlink() or not PI_KNOWN_HOSTS.is_file():
+        raise RuntimeError("Approved deployment worker SSH identity is unavailable")
+    key_stat = PI_SSH_KEY.stat()
+    if key_stat.st_mode & 0o077:
+        raise RuntimeError("Deployment worker SSH identity permissions are unsafe")
+    revision = payload["revision"]
+    run_id = payload["workflow_run_id"]
+    digest = payload["artifact_sha256"]
+    # Values are restricted to decimal or lowercase hex by validate_request.
+    remote_script = f"""#!/bin/bash
+set -Eeuo pipefail
+repo=/home/bchbenjamin/projects/hermes-tasks
+[[ -d "$repo/.git" ]] || {{ echo 'canonical Tasks checkout is unavailable' >&2; exit 20; }}
+git -C "$repo" fetch --quiet origin main
+main=$(git -C "$repo" rev-parse refs/remotes/origin/main)
+[[ "$main" == '{revision}' ]] || {{ echo 'approved Tasks revision is no longer current main' >&2; exit 21; }}
+git -C "$repo" fetch --quiet origin '{revision}'
+git -C "$repo" cat-file -e '{revision}^{{commit}}'
+script=$(mktemp "${{TMPDIR:-/tmp}}/coneale-tasks-deploy.XXXXXX")
+trap 'rm -f "$script"' EXIT
+git -C "$repo" show '{revision}:scripts/deploy-oracle.sh' > "$script"
+chmod 0700 "$script"
+bash "$script" '{run_id}' '{revision}' '{digest}'
+"""
+    result = subprocess.run(
+        [
+            "ssh", "-T", "-i", str(PI_SSH_KEY), "-oIdentitiesOnly=yes",
+            "-oBatchMode=yes", "-oConnectTimeout=8", "-oStrictHostKeyChecking=yes",
+            f"-oUserKnownHostsFile={PI_KNOWN_HOSTS}",
+            "bchbenjamin@100.73.46.31", "bash -s",
+        ],
+        input=remote_script, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        timeout=MAX_SECONDS, check=False, text=True,
+        env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"},
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"Approved Tasks deployment worker exited with status {result.returncode}")
+    marker = "CONEALE_TASKS_DEPLOYMENT_RESULT "
+    records = [line[len(marker):] for line in result.stdout.splitlines() if line.startswith(marker)]
+    if len(records) != 1:
+        raise RuntimeError("Tasks deployment worker did not return one verified result")
+    try:
+        verified = json.loads(records[0])
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("Tasks deployment worker returned invalid verification data") from exc
+    if verified != {"verified": True, "revision": revision, "artifact_sha256": digest, "run_id": run_id}:
+        raise RuntimeError("Tasks deployment worker verification differs from the approved artifact")
+    return {"revision": revision, "artifact_sha256": digest, "workflow_run_id": run_id}
+
+
 def execute(task: dict[str, Any]) -> None:
     task_id = task["task_id"]
     phase = "artifact-verification"
@@ -174,6 +234,20 @@ def execute(task: dict[str, Any]) -> None:
             or not task.get("claimed_at")
         ):
             raise RuntimeError("Maintenance task is not in the approved running state")
+        if payload["action"] == TASKS_ACTION:
+            phase = "coneale-tasks-artifact-deployment"
+            verification_result = deploy_tasks_via_worker(payload)
+            verification = (
+                f"Coneale Tasks revision {verification_result['revision']} installed; "
+                "artifact SHA-256 matched; SQLite backup, OAuth discovery, MCP challenge, "
+                "revision and database integrity checks passed."
+            )
+            if not get_store().finish_task(task_id, {"returncode": 0, "verification": verification}):
+                raise RuntimeError("Could not record Coneale Tasks deployment completion")
+            audit(task, "coneale_tasks_deployment_completed", "completed", verification_result)
+            LOG.info(json.dumps({"event": "coneale_tasks_deployment_completed", "task_id": task_id, **verification_result}))
+            return
+
         release = payload["release"]
         stage, archive_path, archive_sha256 = stage_release(release)
         installer = stage / ALLOWED_DEPLOY_SCRIPT
@@ -224,7 +298,7 @@ def execute(task: dict[str, Any]) -> None:
                    "rollback": rollback}
         get_store().finish_task(task_id, outcome, error=safe_error)
         audit(task, "maintenance_executor_failed", "failed", {
-            "release": str((task.get("payload") or {}).get("release", ""))[:40],
+            "release": str((task.get("payload") or {}).get("release", (task.get("payload") or {}).get("revision", "")))[:40],
             "error_type": type(exc).__name__,
         })
         failure_log = {"event": "maintenance_failed", "task_id": task_id, "error_type": type(exc).__name__}
@@ -255,7 +329,7 @@ def main() -> None:
             time.sleep(POLL_SECONDS)
             continue
         audit(task, "maintenance_executor_claimed", "running", {
-            "release": str((task.get("payload") or {}).get("release", ""))[:40],
+            "release": str((task.get("payload") or {}).get("release", (task.get("payload") or {}).get("revision", "")))[:40],
         })
         execute(task)
         # A deployment may replace this script while this process is running.

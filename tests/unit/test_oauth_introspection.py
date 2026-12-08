@@ -19,15 +19,17 @@ def setup_env(monkeypatch):
 
 def test_oauth_token_introspection_maps_a_scoped_external_client(monkeypatch):
     setup_env(monkeypatch)
+    observed_timeouts = []
     claims = {"active": True, "iss": "https://relay-gcp.bchbenjamin.in/pi",
               "aud": ["https://relay-gcp.bchbenjamin.in/pi/mcp/mcp"],
               "sub": "owner-fixture", "client_id": "https://chatgpt.com/oauth/client.json",
               "scope": "openid offline_access context:read nodes:read", "exp": int(time.time()) + 60}
-    monkeypatch.setattr(oauth, "urlopen", lambda req, timeout: _Response(claims))
+    monkeypatch.setattr(oauth, "urlopen", lambda req, timeout: (observed_timeouts.append(timeout), _Response(claims))[1])
     result = oauth.introspect_oauth_token("opaque-token-01234567890123456789")
     assert result["client_type"] == "external-brain"
     assert result["user"] == "owner-fixture"
     assert result["scopes"] == {"context:read", "nodes:read"}
+    assert observed_timeouts == [5.0]
     assert oauth.introspect_oauth_token("legacy.jwt.token")["scopes"] == {"context:read", "nodes:read"}
     assert oauth.introspect_oauth_token("bad\ntoken") is None
     assert oauth.introspect_oauth_token("") is None

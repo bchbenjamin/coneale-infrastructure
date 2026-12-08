@@ -1,0 +1,38 @@
+[Unit]
+Description=Dedicated Cloudflare Tunnel connector for Coneale on Oracle
+Documentation=https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/
+Wants=network-online.target coneale-origin-proxy.service
+After=network-online.target coneale-origin-proxy.service
+Requires=coneale-origin-proxy.service
+ConditionPathExists=/etc/coneale-ingress/tunnel.token
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=cloudflared
+Group=cloudflared
+LoadCredential=tunnel-token:/etc/coneale-ingress/tunnel.token
+ExecStartPre=/usr/bin/test -s %d/tunnel-token
+ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel --protocol http2 run --token-file %d/tunnel-token
+Restart=on-failure
+RestartSec=20s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=96M
+TasksMax=24
+LimitNOFILE=4096
+SyslogIdentifier=coneale-cloudflared
+
+[Install]
+WantedBy=multi-user.target

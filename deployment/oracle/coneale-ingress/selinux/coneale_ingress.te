@@ -1,0 +1,12 @@
+module coneale_ingress 1.0;
+
+require {
+    type httpd_t;
+    attribute port_type;
+    class tcp_socket name_connect;
+}
+
+# Nginx is constrained to connect only to this explicitly labeled set of
+# Coneale upstream ports; do not enable the broad httpd_can_network_connect.
+type coneale_ingress_port_t, port_type;
+allow httpd_t coneale_ingress_port_t:tcp_socket name_connect;

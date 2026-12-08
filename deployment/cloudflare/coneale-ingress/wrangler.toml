@@ -1,0 +1,21 @@
+name = "coneale-direct-ingress"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "relay-gcp.bchbenjamin.in/pi/*"
+zone_name = "bchbenjamin.in"
+
+[[routes]]
+pattern = "relay-gcp.bchbenjamin.in/pi"
+zone_name = "bchbenjamin.in"
+
+[[routes]]
+pattern = "relay-gcp.bchbenjamin.in/.well-known/oauth-authorization-server/pi"
+zone_name = "bchbenjamin.in"
+
+[[routes]]
+pattern = "relay-gcp.bchbenjamin.in/.well-known/oauth-protected-resource/pi/mcp/mcp"
+zone_name = "bchbenjamin.in"

@@ -1,5 +1,23 @@
 # GCP device relay
 
+## Oracle ingress migration status (2026-12-08)
+
+The owner authorized a staged direct Oracle Cloudflare Tunnel for Coneale.
+The Oracle local origin proxy is installed and verified on loopback port
+18087, including OAuth metadata, the existing MCP 401 resource challenge,
+private-introspection rejection and deny-by-default routing. The signed
+Cloudflare `cloudflared` package is installed on Oracle, but the connector is
+not enabled because the available Cloudflare OAuth token lacks Cloudflare
+Tunnel Edit and DNS Edit permissions. The public `/pi` route has not been
+changed; the existing GCP tunnel remains the active fallback for current
+traffic, and `/gateway/*` and portfolio routing have not been altered.
+
+After the owner supplies scoped Cloudflare access, first bring up and test the
+Oracle origin hostname, then attach only the `/pi/*` and OAuth metadata paths
+to the direct-ingress Worker. Keep `/gateway/*` and portfolio on their current
+GCP origins. Remove old GCP Coneale routes only after public authenticated
+MCP, OAuth and real worker execution pass through Oracle.
+
 This is the device-access project, independent of `/opt/ai-gateway`. GCP is
 the public Cloudflare Tunnel/Nginx edge. The canonical Hermes API, Personal AI
 API and MCP are on Oracle `hermes-agent` (`100.124.153.66`) and are served to

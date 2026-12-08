@@ -197,6 +197,17 @@ chmod 700 "$backup"
 paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
 paths+=("$maintenanceenv" /etc/hermes-auth/mcp-registry-key /etc/hermes-auth/mcp-registry-broker-token /etc/personal-ai/mcp-registry-broker-token)
 paths+=(/usr/local/libexec/coneale-sync-owner-soul.py /etc/systemd/system/coneale-owner-soul-sync.service /etc/systemd/system/coneale-owner-soul-sync.path /etc/systemd/system/personal-ai-mcp.service /var/lib/pai-mcp/owner/SOUL.md)
+native_profile=/home/opc/.hermes-pi/config.yaml
+native_python=/home/opc/.hermes/hermes-agent/.venv/bin/python
+native_config_changed=0
+native_systemctl() {
+ local uid
+ uid=$(id -u opc)
+ runuser -u opc -- env XDG_RUNTIME_DIR="/run/user/$uid"   DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" systemctl --user "$@"
+}
+if [[ -f "$native_profile" && ! -L "$native_profile" ]]; then
+ cp -a --parents "$native_profile" "$backup"
+fi
 owner_soul_path_was_enabled=0
 systemctl is-enabled --quiet coneale-owner-soul-sync.path && owner_soul_path_was_enabled=1 || true
 relay_state=/var/lib/hermes-auth/same-bot-approvals.json
@@ -270,6 +281,10 @@ rollback() {
   fi
   systemctl daemon-reload || true
   local restore_ok=1
+  if [[ "$native_config_changed" == 1 ]]; then
+    cp -a "$backup$native_profile" "$native_profile" || restore_ok=0
+    native_systemctl restart hermes-gateway-oracle.service || restore_ok=0
+  fi
   if [[ -z "$approved_task_id" ]]; then
    systemctl disable --now coneale-maintenance-executor.service >/dev/null 2>&1 || true
   fi
@@ -513,6 +528,18 @@ done
 systemctl is-enabled --quiet coneale-maintenance-executor.service || { echo 'Maintenance executor is not enabled.' >&2; false; }
 echo "Installed owner controls release $release. Backup: $backup"
 echo "API, MCP unauthorized rejection, OAuth revision and maintenance executor verified."
+# The exact approved release may migrate the known retired native inference URL.
+if [[ -f "$native_profile" ]]; then
+ phase=native-inference
+ native_config_changed=1
+ native_update=$(runuser -u opc -- "$native_python" - "$native_profile" < "$stage/deployment/oracle/migrate-native-inference.py")
+ if [[ "$native_update" == changed ]]; then
+  native_systemctl restart hermes-gateway-oracle.service
+  native_systemctl is-active --quiet hermes-gateway-oracle.service
+ else
+  native_config_changed=0
+ fi
+fi
 # The existing polling client is adapted in place; no second bot poller is installed.
 if [[ -z "$approved_task_id" ]]; then
  bash "$stage/deployment/oracle/install-same-bot-transport.sh" "$stage" "$backup"

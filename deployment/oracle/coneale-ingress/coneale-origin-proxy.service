@@ -1,0 +1,36 @@
+[Unit]
+Description=Local-only Coneale Cloudflare Tunnel origin proxy
+After=network-online.target personal-ai-api.service personal-ai-mcp.service hermes-auth.service
+Wants=network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=nginx
+Group=nginx
+RuntimeDirectory=coneale-ingress
+RuntimeDirectoryMode=0750
+ExecStartPre=/usr/sbin/nginx -e stderr -t -c /etc/coneale-ingress/nginx.conf
+ExecStart=/usr/sbin/nginx -e stderr -c /etc/coneale-ingress/nginx.conf -g 'daemon off;'
+ExecReload=/usr/sbin/nginx -e stderr -s reload -c /etc/coneale-ingress/nginx.conf
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=64M
+TasksMax=24
+SyslogIdentifier=coneale-origin-proxy
+
+[Install]
+WantedBy=multi-user.target

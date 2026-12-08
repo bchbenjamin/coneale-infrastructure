@@ -29,6 +29,14 @@ test('registry encrypts and binds tools to exact owner-selected client; revocati
  assert.equal((await r.adminList())[0].token,undefined);
  assert.equal((await r.list('other')).length,0);
  assert.equal((await r.list(form.client))[0].tools[0].inputSchema.type,'object');
+ assert.equal(await r.test('custom-docs'),true);
+ await r.setEnabled('custom-docs',false);
+ assert.equal((await r.adminList())[0].enabled,false);
+ assert.deepEqual(await r.list(form.client),[]);
+ await assert.rejects(()=>r.call(form.client,'custom-docs','search',{}));
+ assert.equal(f.calls,0);
+ await r.setEnabled('custom-docs',true);
+
  await assert.rejects(()=>r.call('other','custom-docs','search',{}));
  await assert.rejects(()=>r.call(form.client,'custom-docs','delete',{}));
  assert.equal(f.calls,0);
@@ -37,6 +45,7 @@ test('registry encrypts and binds tools to exact owner-selected client; revocati
  const fresh=new Registry(path,key,f.transport);assert.equal((await fresh.list(form.client)).length,1);
  await assert.rejects(()=>new Registry(path,randomBytes(32),f.transport).load());
  f.tools=[{name:'search',description:'Changed',inputSchema:schema,annotations:{readOnlyHint:true}}];
+ assert.equal(await r.test('custom-docs'),false);
  await assert.rejects(()=>r.call(form.client,'custom-docs','search',{}));
  assert.equal(f.calls,1);
  await r.remove('custom-docs');assert.equal((await fresh.list(form.client)).length,0);

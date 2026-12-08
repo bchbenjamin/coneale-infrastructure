@@ -36,7 +36,10 @@ export class Registry {
   async preview(url,token){
     if(typeof token!=='string'||token.length>2048||/[\r\n\x00]/.test(token))throw Error('Invalid token');
     const tools=await this.transport(endpoint(url).href,token,discover);
-    return tools.map(({name,description,read_only})=>({name,description,read_only}));
+    const rows=tools.map(({name,description,inputSchema,read_only})=>({name,description,inputSchema,read_only}));
+    const encoded=JSON.stringify(rows);
+    if(Buffer.byteLength(encoded)>64000||(token&&encoded.includes(token)))throw Error('Tool metadata withheld');
+    return rows;
   }
   async add(form){
     const row=selection(form);
@@ -52,11 +55,26 @@ export class Registry {
     });
   }
   async remove(name){if(!/^custom-[a-z][a-z0-9-]{1,39}$/.test(name))throw Error('Invalid ID');await this.mutate(rows=>{const i=rows.findIndex(r=>r.name===name);if(i<0)throw Error('Unknown connection');rows.splice(i,1);});}
-  async adminList(){return (await this.load()).map(({name,url,client,tools})=>({name,url,client,tools}));}
-  async list(client){return (await this.load()).filter(r=>r.client===client).map(({name,inventory})=>({name,configured:true,allowed_tools:inventory.map(t=>t.name),tools:inventory}));}
+  async setEnabled(name,enabled){
+    if(typeof enabled!=='boolean')throw Error('Invalid connection state');
+    await this.mutate(rows=>{
+      const row=rows.find(r=>r.name===name);
+      if(!row)throw Error('Unknown connection');
+      row.enabled=enabled;
+    });
+  }
+  async test(name){
+    const row=(await this.load()).find(r=>r.name===name);
+    if(!row)throw Error('Unknown connection');
+    const current=await this.transport(row.url,row.token,discover);
+    return row.inventory.every(approved=>current.some(tool=>tool.name===approved.name&&tool.read_only
+      &&tool.description===approved.description&&JSON.stringify(tool.inputSchema)===JSON.stringify(approved.inputSchema)));
+  }
+  async adminList(){return (await this.load()).map(({name,url,client,tools,enabled})=>({name,url,client,tools,enabled:enabled!==false}));}
+  async list(client){return (await this.load()).filter(r=>r.enabled!==false&&r.client===client).map(({name,inventory})=>({name,configured:true,allowed_tools:inventory.map(t=>t.name),tools:inventory}));}
   async call(client,name,tool,args){
     if(!args||typeof args!=='object'||Array.isArray(args)||Buffer.byteLength(JSON.stringify(args))>8192)throw Error('Invalid arguments');
-    const row=(await this.load()).find(r=>r.name===name&&r.client===client&&r.tools.includes(tool));
+    const row=(await this.load()).find(r=>r.enabled!==false&&r.name===name&&r.client===client&&r.tools.includes(tool));
     if(!row)throw Error('Tool not authorized for this client');
     return this.transport(row.url,row.token,async send=>{
       const tools=await discover(send),current=tools.find(t=>t.name===tool),approved=row.inventory.find(t=>t.name===tool);

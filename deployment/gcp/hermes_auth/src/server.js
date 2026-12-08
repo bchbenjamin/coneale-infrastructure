@@ -455,9 +455,16 @@ async function connectionsPage(ctx,notice='',preview=[]){
   if(!adminActive(ctx)){ctx.redirect('/pi/auth/sessions');return;}
   if(!mcpRegistry)return ownerPage(ctx,{title:'MCP connections',subtitle:'Registry is unavailable',status:503,body:'<p>The encrypted connection store is not configured. No changes were made.</p><p><a href="/pi/auth/sessions">Connected sessions</a></p>'});
   const entries=await mcpRegistry.adminList();
-  const rows=entries.map(r=>'<section class="panel"><h2>'+escapeHtml(r.name)+'</h2><p>'+escapeHtml(r.url)+'</p><p>Authorized client: '+escapeHtml(r.client)+'</p><p>Enabled tools: '+escapeHtml(r.tools.join(', '))+'</p><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="operation" value="remove"><input type="hidden" name="name" value="'+escapeHtml(r.name)+'"><div class="actions"><button class="secondary">Remove connection</button></div></form></section>').join('');
+  const rows=entries.map(r=>'<section class="panel"><h2>'+escapeHtml(r.name)+'</h2><p>'+escapeHtml(r.url)
+    +'</p><p>Client: '+escapeHtml(r.client)+' · '+(r.enabled?'Enabled':'Disabled')
+    +'</p><p>Authorized read-only tools: '+escapeHtml(r.tools.join(', '))
+    +'</p><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}">'
+    +'<input type="hidden" name="name" value="'+escapeHtml(r.name)+'"><div class="actions">'
+    +'<button class="secondary" name="operation" value="test">Test connection</button>'
+    +'<button class="secondary" name="operation" value="'+(r.enabled?'disable':'enable')+'">'+(r.enabled?'Disable':'Enable')+'</button>'
+    +'<button class="secondary" name="operation" value="remove">Remove</button></div></form></section>').join('');
   const fields='<div class="field"><label for="name">Connection name</label><input id="name" name="name" placeholder="example-service" maxlength="40" pattern="[a-z][a-z0-9-]{1,39}"></div><div class="field"><label for="url">HTTPS MCP endpoint</label><input id="url" name="url" type="url" required placeholder="https://service.example.com/mcp" maxlength="2048"></div><div class="field"><label for="token">Upstream bearer token (optional)</label><input id="token" type="password" name="token" autocomplete="off" maxlength="2048"></div><div class="field"><label for="client">Authorized Coneale client ID</label><input id="client" name="client" maxlength="160" placeholder="Copy from client_capabilities"></div><div class="field"><label for="tools">Approved read-only tool names</label><input id="tools" name="tools" maxlength="4000" placeholder="search, fetch"></div>';
-  const results=preview.length?'<section class="panel"><h2>Discovered tools</h2>'+preview.map(t=>'<p><strong>'+escapeHtml(t.name)+'</strong> — '+(t.read_only?'Read-only hint':'Not eligible')+'<br>'+escapeHtml(t.description)+'</p>').join('')+'<p>Review the upstream provider. Re-enter credentials and copy only trusted tool names to save.</p></section>':'';
+  const results=preview.length?'<section class="panel"><h2>Discovered tools</h2>'+preview.map(t=>'<p><strong>'+escapeHtml(t.name)+'</strong> — '+(t.read_only?'Read-only hint':'Not eligible')+'<br>'+escapeHtml(t.description)+'</p><details><summary>Input schema</summary><pre>'+escapeHtml(JSON.stringify(t.inputSchema,null,2))+'</pre></details>').join('')+'<p>Review the upstream provider. Re-enter credentials and copy only trusted tool names to save.</p></section>':'';
   ownerPage(ctx,{title:'MCP connections',subtitle:'Coneale administration',body:ownerNavigation+'<p>Connect public HTTPS MCP services to an explicitly authorized Coneale client. Only reviewed read-only tools are eligible. Read-only metadata is not proof of safety; trust the upstream before enabling.</p>'+(notice?'<p role="status">'+escapeHtml(notice)+'</p>':'')+results+'<section class="panel"><h2>Add connection</h2><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}">'+fields+'<div class="actions"><button class="secondary" name="operation" value="discover">Discover tools</button><button class="primary" name="operation" value="add">Save reviewed connection</button></div></form><p class="hint">Credentials are not displayed after submission. OAuth upstreams and write tools are not supported in this version.</p></section>'+(rows||'<p>No custom connections configured.</p>')});
 }
 router.get('/auth/connections',ctx=>{
@@ -469,14 +476,20 @@ router.post('/auth/connections',async ctx=>{
   if(!adminActive(ctx)||!adminSameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)){ctx.status=403;return;}
   if(!mcpRegistry){ctx.status=503;return;}
   const form=ctx.request.body||{};
-  if(!['discover','add','remove'].includes(form.operation)){ctx.status=400;return;}
+  if(!['discover','add','remove','test','enable','disable'].includes(form.operation)){ctx.status=400;return;}
   try{
     if(form.operation==='discover'){
       const preview=await mcpRegistry.preview(String(form.url||''),String(form.token||''));
       return connectionsPage(ctx,'Tool discovery completed. No connection has been saved.',preview);
     }
+    const name=String(form.name||'');
+    if(form.operation==='test'){
+      const unchanged=await mcpRegistry.test(name);
+      return connectionsPage(ctx,unchanged?'The server responded and each authorized tool matches the reviewed schema.':'The server responded, but one or more authorized tools changed. Review the tools before using this connection.');
+    }
     if(form.operation==='add')await mcpRegistry.add(form);
-    else await mcpRegistry.remove(String(form.name||''));
+    else if(form.operation==='remove')await mcpRegistry.remove(name);
+    else await mcpRegistry.setEnabled(name,form.operation==='enable');
     await audit(db,'owner_mcp_'+form.operation,process.env.HERMES_OWNER_USER_ID,null,'success',requestId(ctx));
     ctx.redirect(connectionsPath);ctx.status=303;
   }catch{return connectionsPage(ctx,'Connection unavailable, invalid, already registered or not eligible. No credentials are displayed.');}

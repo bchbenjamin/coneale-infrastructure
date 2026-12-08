@@ -23,7 +23,7 @@ import json,urllib.request
 try:
     with urllib.request.urlopen("http://100.124.153.66:18083/health",timeout=3) as response:
         data=json.load(response)
-    assert data.get("revision")=="owner-controls-v7" and data.get("same_bot_relay") is True
+    assert data.get("revision")=="owner-controls-v8" and data.get("same_bot_relay") is True
 except Exception:
     raise SystemExit(1)
 PY

@@ -75,6 +75,7 @@ api_files=(
  control-plane/task-router/router.py
  personal-ai-api/routes/nodes.py
  personal-ai-api/routes/tasks.py
+ personal-ai-api/auth/oauth_introspection.py
  pai_mcp/server.py
  pai_mcp/integrations.py
  pai_mcp/adapter.py
@@ -119,7 +120,7 @@ executor_unit=deployment/oracle/coneale-maintenance-executor.service
 for f in deployment/oracle/sync-owner-soul.py deployment/oracle/coneale-owner-soul-sync.service deployment/oracle/coneale-owner-soul-sync.path deployment/systemd/personal-ai-mcp.service; do
  [[ -f "$stage/$f" && ! -L "$stage/$f" ]] || { echo "Reviewed release is missing required owner-profile component: $f" >&2; exit 1; }
 done
-auth_files=(approval-bridge.js same-bot-relay.js interaction-ui.js policy.js mcp-upstream.js mcp-registry.js server.js)
+auth_files=(approval-bridge.js same-bot-relay.js same-bot-startup.js interaction-ui.js policy.js mcp-upstream.js mcp-registry.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
  [[ -f "$stage/deployment/gcp/hermes_auth/src/$f" && ! -L "$stage/deployment/gcp/hermes_auth/src/$f" ]]
@@ -250,11 +251,17 @@ wait_api() {
  return 1
 }
 rollback() {
+  local failure_status=${1:-1}
+  local failure_line=${2:-unknown}
   trap - ERR INT TERM
   set +e
   if [[ "$fw_permanent_added" == 1 && -n "$fw_zone" ]]; then firewall-cmd --permanent --zone="$fw_zone" --remove-rich-rule="$fw_rule" >/dev/null 2>&1 || true; fi
   if [[ "$fw_runtime_added" == 1 && -n "$fw_zone" ]]; then firewall-cmd --zone="$fw_zone" --remove-rich-rule="$fw_rule" >/dev/null 2>&1 || true; fi
-  echo "Installation failed in phase $phase; restoring files from $backup" >&2
+  # Emit only a fixed-format diagnostic. Never print BASH_COMMAND, captured
+  # output, environment values, or request payloads from this root installer.
+  printf 'CONEALE_DEPLOYMENT_FAILURE phase=%s line=%s status=%s\n' \
+    "${phase//[^a-zA-Z0-9_-]/_}" "${failure_line//[^0-9]/}" "${failure_status//[^0-9]/}" >&2
+  echo "Installation failed; restoring files from $backup" >&2
   for p in "${paths[@]}"; do
    if [[ -f "$backup$p" ]]; then cp -a "$backup$p" "$p"; else rm -f -- "$p"; fi
   done
@@ -291,7 +298,7 @@ rollback() {
   fi
   exit 1
 }
-trap rollback ERR INT TERM
+trap 'rollback "$?" "$LINENO"' ERR INT TERM
 
 # tailscale0 has no explicit firewalld zone on current Oracle Linux hosts, so
 # packets fall through the default public zone. Permit only the GCP Tailscale
@@ -473,7 +480,7 @@ systemctl restart hermes-auth.service
 phase=readiness
 healthy=0
 for _ in $(seq 1 30); do
- if probe_services && probe_mcp && probe_auth_health owner-controls-v7; then
+ if probe_services && probe_mcp && probe_auth_health owner-controls-v8; then
   healthy=1; break
  fi
  sleep 2
@@ -482,7 +489,7 @@ if [[ "$healthy" != 1 ]]; then
   echo "Final readiness check failed; individual probe results:" >&2
   probe_services || true
   probe_mcp || true
-  probe_auth_health owner-controls-v7 || true
+  probe_auth_health owner-controls-v8 || true
   false
 fi
 # Verify registry readiness without exposing a secret to argv or logs.
@@ -513,7 +520,7 @@ else
  phase=telegram-polling
  relay_ready=0
  for _ in $(seq 1 20); do
-  if probe_auth_health owner-controls-v7 && python3 - "$probe_dir/health.json" <<'PY_HEALTH'
+  if probe_auth_health owner-controls-v8 && python3 - "$probe_dir/health.json" <<'PY_HEALTH'
 import json,sys
 with open(sys.argv[1]) as stream:
     report = json.load(stream)

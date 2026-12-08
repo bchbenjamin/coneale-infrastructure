@@ -14,6 +14,7 @@ import logging
 import os
 import pathlib
 import posixpath
+import re
 import shutil
 import stat
 import subprocess
@@ -33,6 +34,20 @@ ALLOWED_DEPLOY_SCRIPT = "deployment/oracle/update-owner-controls.sh"
 POLL_SECONDS = 5
 MAX_SECONDS = 900
 SCRIPT_PATH = pathlib.Path(__file__)
+SAFE_INSTALL_FAILURE = re.compile(
+    r"CONEALE_DEPLOYMENT_FAILURE phase=([a-zA-Z0-9_-]{1,40}) line=([0-9]{1,6}) status=([0-9]{1,3})"
+)
+
+
+def deployment_failure(stderr: str) -> tuple[str, dict[str, str]]:
+    """Extract only the installer's fixed, secret-free diagnostic record."""
+    for line in stderr.splitlines()[-20:]:
+        match = SAFE_INSTALL_FAILURE.fullmatch(line.strip())
+        if match:
+            phase, line_number, status = match.groups()
+            message = f"Deployment failed in phase {phase} at installer line {line_number} (status {status})"
+            return message, {"deployment_phase": phase, "installer_line": line_number, "installer_status": status}
+    return "Constrained installer exited with a nonzero status", {}
 
 
 def validate_archive(tf: Any) -> None:
@@ -174,6 +189,9 @@ def execute(task: dict[str, Any]) -> None:
             },
         )
         if result.returncode != 0:
+            message, diagnostic = deployment_failure(result.stderr)
+            if diagnostic:
+                raise RuntimeError(message)
             raise RuntimeError(f"Constrained installer exited with status {result.returncode}")
         health = run_checked(["curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://127.0.0.1:8000/health"], timeout=8)
         if not health or "ok" not in health.lower():
@@ -187,15 +205,19 @@ def execute(task: dict[str, Any]) -> None:
         LOG.info(json.dumps({"event": "maintenance_completed", "task_id": task_id, "release": release}))
     except Exception as exc:
         message = str(exc)
-        # Errors emitted by subprocesses are intentionally reduced to a
-        # bounded type and message; never log captured stdout/stderr.
-        safe_error = f"{type(exc).__name__}: {message[:240]}"
+        # Child output is never persisted. Only the installer's strict
+        # fixed-format failure record may add phase/line/status context.
+        safe_error = f"{type(exc).__name__}: {message[:180]}"
         get_store().finish_task(task_id, {"returncode": 1}, error=safe_error)
         audit(task, "maintenance_executor_failed", "failed", {
             "release": str((task.get("payload") or {}).get("release", ""))[:40],
             "error_type": type(exc).__name__,
         })
-        LOG.error(json.dumps({"event": "maintenance_failed", "task_id": task_id, "error_type": type(exc).__name__}))
+        failure_log = {"event": "maintenance_failed", "task_id": task_id, "error_type": type(exc).__name__}
+        for key, value in locals().get("diagnostic", {}).items():
+            if key in {"deployment_phase", "installer_line", "installer_status"}:
+                failure_log[key] = value
+        LOG.error(json.dumps(failure_log))
     finally:
         # Each stage path is created under the root-owned dedicated directory.
         for path in STAGE_ROOT.glob("release-*"):

@@ -2,6 +2,7 @@ import Koa from 'koa';
 import { Registry, broker } from './mcp-registry.js';
 import { ApprovalBridge, validTask, validIntent, taskDigest, approvalPath } from './approval-bridge.js';
 import { SameBotRelay } from './same-bot-relay.js';
+import { initializeSameBotRelay } from './same-bot-startup.js';
 import Router from '@koa/router';
 import bodyParser from 'koa-bodyparser';
 import mount from 'koa-mount';
@@ -460,15 +461,17 @@ router.post('/auth/approvals/logout',ctx=>{
 let sameBotRelay=null;
 if(approvalBridge?.botToken&&approvalBridge?.chatId&&process.env.PAI_SAME_BOT_APPROVALS==='1'){
   void (async()=>{
-    const relay=new SameBotRelay({bridge:approvalBridge,stateFile:'/var/lib/hermes-auth/same-bot-approvals.json'});
-    await relay.init();
+    const relay=await initializeSameBotRelay({
+      createRelay:()=>new SameBotRelay({bridge:approvalBridge,stateFile:'/var/lib/hermes-auth/same-bot-approvals.json'}),
+      onRetry:attempt=>console.warn(JSON.stringify({event:'same_bot_approval_relay_retry',attempt})),
+    });
     const listener=relay.server();
     await new Promise((resolve,reject)=>listener.once('error',reject).listen(18085,'127.0.0.1',resolve));
     sameBotRelay=relay;
     const tick=()=>relay.notify().catch(()=>console.warn(JSON.stringify({event:'same_bot_notice_retry'})));
     const timer=setInterval(tick,5000);timer.unref();void tick();
     console.log(JSON.stringify({event:'same_bot_approval_relay_ready'}));
-  })().catch(()=>console.warn(JSON.stringify({event:'same_bot_approval_relay_unavailable'})));
+  })().catch(()=>console.warn(JSON.stringify({event:'same_bot_approval_relay_unavailable',retry_exhausted_or_permanent_failure:true})));
 }
 metadataRouter.get('/.well-known/oauth-protected-resource/pi/mcp/mcp', (ctx) => {
   ctx.body = { resource, authorization_servers: [issuer], scopes_supported: PUBLIC_SCOPES, bearer_methods_supported: ['header'] };
@@ -490,7 +493,7 @@ metadataRouter.get('/.well-known/oauth-authorization-server/pi', (ctx) => {
     client_id_metadata_document_supported: true,
   };
 });
-metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v7',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady(),mcp_registry_ready:!!mcpRegistry&&!!registryBroker?.listening }; });
+metadataRouter.get('/health', (ctx) => { ctx.body = { status:'ok', revision:'owner-controls-v8',same_bot_relay:!!sameBotRelay,same_bot_polling:!!sameBotRelay?.isReady(),mcp_registry_ready:!!mcpRegistry&&!!registryBroker?.listening }; });
 app.use(metadataRouter.routes());
 app.use(metadataRouter.allowedMethods());
 app.use(router.routes());

@@ -20,6 +20,27 @@ def test_oauth_proxy_routes_are_included_and_introspection_stays_private():
     assert "location = /pi/token/introspection { return 404; }" in locations
 
 
+def test_owner_controls_release_copies_oauth_introspection_source_and_backs_it_up():
+    installer = (ROOT / "deployment/oracle/update-owner-controls.sh").read_text()
+    source = ROOT / "personal-ai-api/auth/oauth_introspection.py"
+    assert source.is_file()
+    assert "personal-ai-api/auth/oauth_introspection.py" in installer.split("api_files=(", 1)[1].split("\n)", 1)[0]
+    assert 'for f in "${api_files[@]}"; do paths+=("$api/$f"); done' in installer
+    assert "timeout=5.0" in source.read_text()
+
+
+def test_owner_controls_release_retries_same_bot_relay_and_reports_sanitized_diagnostics():
+    installer = (ROOT / "deployment/oracle/update-owner-controls.sh").read_text()
+    auth_sources = (ROOT / "deployment/gcp/hermes_auth/src/server.js").read_text()
+    retry = (ROOT / "deployment/gcp/hermes_auth/src/same-bot-startup.js").read_text()
+    assert "same-bot-startup.js" in installer.split("auth_files=(", 1)[1].split(")", 1)[0]
+    assert "initializeSameBotRelay" in auth_sources
+    assert "BACKOFF_MS = [500, 1500, 4000]" in retry
+    assert "owner-controls-v8" in installer and "owner-controls-v8" in auth_sources
+    assert "CONEALE_DEPLOYMENT_FAILURE phase=%s line=%s status=%s" in installer
+    assert 'echo "$BASH_COMMAND"' not in installer
+
+
 def test_approval_bridge_reuses_protected_existing_telegram_configuration():
     installer = (ROOT / "deployment/oracle/update-owner-controls.sh").read_text()
     assert "/home/opc/.hermes-pi/.env" in installer
@@ -55,6 +76,23 @@ def test_production_maintenance_executor_is_fixed_and_installed_with_rollback_su
     assert "StateDirectory=coneale-maintenance" in unit
     assert 'executor_substate" == running' in installer
     assert "owner_action_required" not in executor
+
+
+def test_maintenance_failure_diagnostics_accept_only_fixed_sanitized_record():
+    import runpy
+
+    module = runpy.run_path(str(ROOT / "deployment/oracle/maintenance-executor.py"))
+    parse = module["deployment_failure"]
+    message, fields = parse(
+        "private token should not be included\n"
+        "CONEALE_DEPLOYMENT_FAILURE phase=telegram-polling line=513 status=1\n"
+    )
+    assert message == "Deployment failed in phase telegram-polling at installer line 513 (status 1)"
+    assert fields == {"deployment_phase": "telegram-polling", "installer_line": "513", "installer_status": "1"}
+    fallback, empty = parse("bot token=secret\nInstaller error with credentials")
+    assert fallback == "Constrained installer exited with a nonzero status"
+    assert empty == {}
+    assert "secret" not in fallback
 
 
 def test_executor_passes_the_actual_hashed_archive_to_installer(tmp_path, monkeypatch):

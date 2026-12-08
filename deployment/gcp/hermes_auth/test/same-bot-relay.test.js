@@ -146,3 +146,11 @@ test('restart migrates an existing bot message in place and does not send a dupl
   assert.equal(sends,0);assert.equal(edits,1);assert.equal(relay.sent.get(task.task_id).messageId,42);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('maintenance failure includes safe phase and rollback but omits raw output',()=>{
+ const task={...newTask(),operation:'owner_maintenance',target_node:'oracle',failure_category:'maintenance',
+  exit_code:1,deployment_phase:'readiness',rollback:'verified',stdout:'private fixture output'};
+ const message=approvalText(task,'failed');
+ for(const label of [task.task_id,'oracle','Phase: readiness','Exit code: 1','Previous release restored'])assert.ok(message.includes(label));
+ assert.doesNotMatch(message,/private fixture output/);
+});

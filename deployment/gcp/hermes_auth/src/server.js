@@ -9,7 +9,8 @@ import mount from 'koa-mount';
 import { errors } from 'oidc-provider';
 import Provider, { interactionPolicy } from 'oidc-provider';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, statfs } from 'node:fs/promises';
+import { availableParallelism, loadavg } from 'node:os';
 import { renderInteraction, loginBody, consentBody, escapeHtml } from './interaction-ui.js';
 import { createPgAdapter, getPool, audit } from './pg-adapter.js';
 import { authenticateOwner, recordOwnerLogin, requestId, setAuthDatabaseForTests } from './owner-auth.js';
@@ -328,7 +329,7 @@ router.get('/auth/sessions', async ctx => {
     const controls=row.status==='active' ? '<form method="post" action="/pi/auth/sessions/change"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="grant" value="'+id+'"><label>Valid from now (capped at original grant expiry)</label><select name="duration">'+durationOptions()+'</select><div class="actions"><input type="hidden" name="operation" value="extend"><button class="primary" type="submit">Set validity</button></div></form><form method="post" action="/pi/auth/sessions/change" class="actions"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="grant" value="'+id+'"><input type="hidden" name="operation" value="revoke"><button class="secondary" type="submit">Revoke access</button></form>' : '';
     return '<section class="panel"><h2>Client authorization</h2>'+fields+controls+'</section>';
   }).join('');
-  ownerPage(ctx,{title:'Connected sessions',subtitle:'Owner controls.',body:'<p><a href="/pi/auth/connections">MCP connections</a></p><p>Each entry is an OAuth grant, not a conversation. Changes do not cancel tasks already running.</p>'+(cards||'<p>No grants found.</p>')+'<div class="panel"><form method="post" action="/pi/auth/sessions/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Sign out of session manager</button></form></div>'});
+  ownerPage(ctx,{title:'Connected sessions',subtitle:'Owner controls.',body:ownerNavigation+'<p>Each entry is an OAuth grant, not a conversation. Changes do not cancel tasks already running.</p>'+(cards||'<p>No grants found.</p>')+'<div class="panel"><form method="post" action="/pi/auth/sessions/logout"><input type="hidden" name="csrf" value="{{CSRF}}"><button>Sign out of session manager</button></form></div>'});
 });
 router.post('/auth/sessions/login', async ctx => {
   if (!adminSameOrigin(ctx)||!ownerCsrfMatches(ctx,ctx.request.body?.csrf)) {ctx.status=403;return;}
@@ -373,6 +374,81 @@ if(!testMode){
   }
 }
 const connectionsPath='/pi/auth/connections';
+const overviewPath='/pi/auth/overview';
+const ownerNavigation='<nav aria-label="Administration"><a href="'+overviewPath+'">Overview</a> · <a href="/pi/auth/sessions">Connected sessions</a> · <a href="'+connectionsPath+'">MCP connections</a> · <a href="/pi/auth/skills">Skills</a> · <a href="/pi/auth/approvals">Approvals</a></nav>';
+
+async function controllerResources(){
+  const [memory,disk]=await Promise.all([readFile('/proc/meminfo','utf8'),statfs('/var/lib/hermes-auth')]);
+  const value=name=>Number(new RegExp('^'+name+': +([0-9]+)','m').exec(memory)?.[1]);
+  const mib=kib=>Number.isFinite(kib)?Math.round(kib/1024)+' MiB':'Unavailable';
+  return [
+    ['CPU',availableParallelism()+' logical CPUs · '+loadavg()[0].toFixed(2)+' one-minute load'],
+    ['RAM',mib(value('MemAvailable'))+' available / '+mib(value('MemTotal'))],
+    ['Swap',mib(value('SwapTotal')-value('SwapFree'))+' used / '+mib(value('SwapTotal'))],
+    ['OAuth storage',Math.round(disk.bavail*disk.bsize/1024**2)+' MiB free']
+  ];
+}
+
+async function loopbackProbe(url,status){
+  try{
+    const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(2000)});
+    const matched=response.status===status;
+    await response.body?.cancel();
+    return matched;
+  }catch{return false;}
+}
+
+router.get('/auth/skills',async ctx=>{
+  if(!adminActive(ctx)){ctx.redirect('/pi/auth/sessions');return;}
+  let rows;
+  try {
+    const manifest=JSON.parse(await readFile('/opt/personal-ai/pai_mcp/capability_catalog.json','utf8'));
+    rows=manifest.capabilities.filter(entry=>entry.kind==='skill');
+  }catch{
+    return ownerPage(ctx,{title:'Shared skills',subtitle:'Catalog unavailable',status:503,
+      body:ownerNavigation+'<p role="alert">The deployed shared catalog could not be loaded.</p>'});
+  }
+  const cards=rows.map(skill=>'<section class="panel"><h2>'+escapeHtml(skill.id)+'</h2><p>'
+    +escapeHtml(skill.access||'Availability is not recorded')+'</p><p>Scope: '
+    +escapeHtml(skill.scope||'Unspecified')+'</p></section>').join('');
+  ownerPage(ctx,{title:'Shared skills',subtitle:rows.length+' entries in the deployed catalog',
+    body:ownerNavigation+'<p>The catalog describes reviewed exposure. Use the MCP skill reader to verify retrieval. Native installation and client visibility are separate.</p>'+cards});
+});
+
+router.get('/auth/overview',async ctx=>{
+  if(!adminActive(ctx)){ctx.redirect('/pi/auth/sessions');return;}
+  const responses=await Promise.allSettled([
+    controllerResources(),approvalBridge?.api('/owner-overview'),
+    listGrants(db,process.env.HERMES_OWNER_USER_ID),mcpRegistry?.adminList(),
+    loopbackProbe('http://127.0.0.1:8000/health',200),
+    loopbackProbe('http://127.0.0.1:8765/mcp',401),
+    loopbackProbe('http://127.0.0.1:23375/health',200)
+  ]);
+  const result=i=>responses[i].status==='fulfilled'?responses[i].value:null;
+  const pair=(label,value)=>'<dt>'+escapeHtml(label)+'</dt><dd>'+escapeHtml(String(value))+'</dd>';
+  const panel=(title,content)=>'<section class="panel"><h2>'+title+'</h2>'+content+'</section>';
+  const facts=pairs=>'<dl>'+pairs.map(([label,value])=>pair(label,value)).join('')+'</dl>';
+  const live=result(1);
+  const rows=live?.workers?.map(w=>'<li>'+escapeHtml(w.node_id)+' · '+escapeHtml(w.status)
+    +' · Last heartbeat '+escapeHtml(w.last_seen||'unavailable')+'</li>').join('');
+  const operations=live?.operations?.map(o=>'<li>'+[o.updated_at,o.task_id,o.target_node,o.operation,o.status]
+    .map(v=>escapeHtml(String(v))).join(' · ')+'</li>').join('');
+  const body=ownerNavigation
+    +panel('Controller',facts([['OAuth revision','owner-controls-v8'],
+      ['Control-plane API',result(4)?'Health endpoint responding':'Health probe unavailable'],
+      ['MCP',result(5)?'Authentication challenge responding':'Authentication probe unavailable'],
+      ['Telegram',sameBotRelay?.isReady()?'Approval polling responding':'Approval polling unavailable'],
+      ['Beeper',result(6)?'Tunnel endpoint responding. Account authorization requires a separate check.':'Tunnel health probe unavailable'],
+      ...(result(0)||[['Resource readings','Unavailable']])]))
+    +panel('Access and approvals',facts([
+      ['Active OAuth grants',result(2)?.filter(row=>row.status==='active').length??'Unavailable'],
+      ['Saved MCP connections',result(3)?.length??'Unavailable'],
+      ['Pending Telegram approvals',live?.pending??'Unavailable']
+    ]))
+    +panel('Workers',rows?'<ul>'+rows+'</ul>':'<p>'+(live?'No workers registered.':'Worker status unavailable.')+'</p>')
+    +panel('Recent maintenance and failures',operations?'<ul>'+operations+'</ul>':'<p>'+(live?'No matching operations.':'Operation history unavailable.')+'</p>');
+  ownerPage(ctx,{title:'Coneale overview',subtitle:'Controller, worker and authorization status.',body});
+});
 async function connectionsPage(ctx,notice='',preview=[]){
   if(!adminActive(ctx)){ctx.redirect('/pi/auth/sessions');return;}
   if(!mcpRegistry)return ownerPage(ctx,{title:'MCP connections',subtitle:'Registry is unavailable',status:503,body:'<p>The encrypted connection store is not configured. No changes were made.</p><p><a href="/pi/auth/sessions">Connected sessions</a></p>'});
@@ -380,7 +456,7 @@ async function connectionsPage(ctx,notice='',preview=[]){
   const rows=entries.map(r=>'<section class="panel"><h2>'+escapeHtml(r.name)+'</h2><p>'+escapeHtml(r.url)+'</p><p>Authorized client: '+escapeHtml(r.client)+'</p><p>Enabled tools: '+escapeHtml(r.tools.join(', '))+'</p><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}"><input type="hidden" name="operation" value="remove"><input type="hidden" name="name" value="'+escapeHtml(r.name)+'"><div class="actions"><button class="secondary">Remove connection</button></div></form></section>').join('');
   const fields='<div class="field"><label for="name">Connection name</label><input id="name" name="name" placeholder="example-service" maxlength="40" pattern="[a-z][a-z0-9-]{1,39}"></div><div class="field"><label for="url">HTTPS MCP endpoint</label><input id="url" name="url" type="url" required placeholder="https://service.example.com/mcp" maxlength="2048"></div><div class="field"><label for="token">Upstream bearer token (optional)</label><input id="token" type="password" name="token" autocomplete="off" maxlength="2048"></div><div class="field"><label for="client">Authorized Coneale client ID</label><input id="client" name="client" maxlength="160" placeholder="Copy from client_capabilities"></div><div class="field"><label for="tools">Approved read-only tool names</label><input id="tools" name="tools" maxlength="4000" placeholder="search, fetch"></div>';
   const results=preview.length?'<section class="panel"><h2>Discovered tools</h2>'+preview.map(t=>'<p><strong>'+escapeHtml(t.name)+'</strong> — '+(t.read_only?'Read-only hint':'Not eligible')+'<br>'+escapeHtml(t.description)+'</p>').join('')+'<p>Review the upstream provider. Re-enter credentials and copy only trusted tool names to save.</p></section>':'';
-  ownerPage(ctx,{title:'MCP connections',subtitle:'Coneale administration',body:'<p><a href="/pi/auth/sessions">Connected sessions</a> · <a href="https://relay-gcp.bchbenjamin.in/pi/auth/approvals">Task approvals (original issuer)</a></p><p>Connect public HTTPS MCP services to an explicitly authorized Coneale client. Only reviewed read-only tools are eligible. Read-only metadata is not proof of safety; trust the upstream before enabling.</p>'+(notice?'<p role="status">'+escapeHtml(notice)+'</p>':'')+results+'<section class="panel"><h2>Add connection</h2><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}">'+fields+'<div class="actions"><button class="secondary" name="operation" value="discover">Discover tools</button><button class="primary" name="operation" value="add">Save reviewed connection</button></div></form><p class="hint">Credentials are not displayed after submission. OAuth upstreams and write tools are not supported in this version.</p></section>'+(rows||'<p>No custom connections configured.</p>')});
+  ownerPage(ctx,{title:'MCP connections',subtitle:'Coneale administration',body:ownerNavigation+'<p>Connect public HTTPS MCP services to an explicitly authorized Coneale client. Only reviewed read-only tools are eligible. Read-only metadata is not proof of safety; trust the upstream before enabling.</p>'+(notice?'<p role="status">'+escapeHtml(notice)+'</p>':'')+results+'<section class="panel"><h2>Add connection</h2><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}">'+fields+'<div class="actions"><button class="secondary" name="operation" value="discover">Discover tools</button><button class="primary" name="operation" value="add">Save reviewed connection</button></div></form><p class="hint">Credentials are not displayed after submission. OAuth upstreams and write tools are not supported in this version.</p></section>'+(rows||'<p>No custom connections configured.</p>')});
 }
 router.get('/auth/connections',ctx=>connectionsPage(ctx));
 router.post('/auth/connections',async ctx=>{

@@ -159,6 +159,10 @@ def stage_release(release: str) -> tuple[pathlib.Path, pathlib.Path, str]:
 
 def execute(task: dict[str, Any]) -> None:
     task_id = task["task_id"]
+    phase = "artifact-verification"
+    diagnostic = {}
+    exit_code = 1
+    rollback = "not-needed"
     try:
         payload = validate_request(task.get("target_node"), task.get("payload"))
         if (
@@ -176,6 +180,8 @@ def execute(task: dict[str, Any]) -> None:
         # The installer independently verifies the running approved task,
         # exact payload and SHA before making changes. No SHA prompt or shell
         # command from the requester is accepted.
+        phase = "installer"
+        rollback = "unverified"
         result = subprocess.run(
             ["bash", str(installer), str(stage), "--approved-task-id", task_id],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -189,10 +195,15 @@ def execute(task: dict[str, Any]) -> None:
             },
         )
         if result.returncode != 0:
+            exit_code = result.returncode
             message, diagnostic = deployment_failure(result.stderr)
+            if any(line.startswith("Rollback restored previous files and verified")
+                   for line in result.stderr.splitlines()):
+                rollback = "verified"
             if diagnostic:
                 raise RuntimeError(message)
             raise RuntimeError(f"Constrained installer exited with status {result.returncode}")
+        phase = "post-deployment-health"
         health = run_checked(["curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://127.0.0.1:8000/health"], timeout=8)
         if not health or "ok" not in health.lower():
             raise RuntimeError("Personal AI API post-deployment health probe failed")
@@ -208,13 +219,16 @@ def execute(task: dict[str, Any]) -> None:
         # Child output is never persisted. Only the installer's strict
         # fixed-format failure record may add phase/line/status context.
         safe_error = f"{type(exc).__name__}: {message[:180]}"
-        get_store().finish_task(task_id, {"returncode": 1}, error=safe_error)
+        outcome = {"returncode": exit_code, "failure_category": "maintenance",
+                   "deployment_phase": diagnostic.get("deployment_phase", phase),
+                   "rollback": rollback}
+        get_store().finish_task(task_id, outcome, error=safe_error)
         audit(task, "maintenance_executor_failed", "failed", {
             "release": str((task.get("payload") or {}).get("release", ""))[:40],
             "error_type": type(exc).__name__,
         })
         failure_log = {"event": "maintenance_failed", "task_id": task_id, "error_type": type(exc).__name__}
-        for key, value in locals().get("diagnostic", {}).items():
+        for key, value in diagnostic.items():
             if key in {"deployment_phase", "installer_line", "installer_status"}:
                 failure_log[key] = value
         LOG.error(json.dumps(failure_log))

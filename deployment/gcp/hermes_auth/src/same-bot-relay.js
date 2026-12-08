@@ -29,7 +29,20 @@ const approvalText=(task,status='pending')=>{
   if(status==='completed')return ['🧠 Coneale — Operation Completed','Operation: '+escaped(task.operation),'Status: Successful','Verification: '+escaped(typeof task.verification==='string'&&task.verification.length<=300?task.verification:(task.exit_code===0?'Worker reported completion (exit code 0); no separate health probe was supplied.':'Worker reported completion; no separate health probe was supplied.'))].join('\n');
   if(status==='rejected')return ['🧠 Coneale — Operation Rejected','Operation: '+escaped(task.operation),'Status: Rejected by Owner','The operation was not executed.'].join('\n');
   if(status==='expired')return ['🧠 Coneale — Approval Expired','Operation: '+escaped(task.operation),'Status: Expired','The operation was not approved and was not executed.'].join('\n');
-  return ['🧠 Coneale — Operation Failed','Operation: '+escaped(task.operation),'Status: Failed','The worker did not report successful completion.'].join('\n');
+  const failure=task.failure_category==='maintenance';
+  const phase=typeof task.deployment_phase==='string'&&/^[a-z0-9-]{1,40}$/.test(task.deployment_phase)
+    ? task.deployment_phase : 'Unavailable';
+  const rollback={verified:'Previous release restored and health verified','not-needed':'No installation attempted',unverified:'Unverified'};
+  return [
+    '🧠 Coneale — Operation Failed',
+    'Request: '+(validTask(task.task_id)?task.task_id:'Unavailable'),
+    'Target: '+escaped(task.target_node||'Unknown'),
+    'Operation: '+escaped(task.operation),
+    'Category: '+(failure?'Maintenance':'Worker execution'),
+    'Exit code: '+(Number.isSafeInteger(task.exit_code)?task.exit_code:'Unavailable'),
+    ...(failure?['Phase: '+phase,'Rollback: '+(rollback[task.rollback]||'Unavailable')]:[]),
+    failure?'Review the maintenance result before requesting another release.':'Inspect the task result and worker health before retrying.'
+  ].join('\n');
 };
 
 function callbackMac(key,task,intent,expiry){
@@ -268,7 +281,7 @@ export class SameBotRelay {
         const task={task_id:id,operation:status.operation,exit_code:status.exit_code,verification:status.verification};
         if(record.displayedStatus!=='completed')await this.edit(task,record,'completed').catch(()=>{});
       }else if(status.status==='failed'){
-        const task={task_id:id,operation:status.operation};if(record.displayedStatus!=='failed')await this.edit(task,record,'failed').catch(()=>{});
+        const task={...status,task_id:id};if(record.displayedStatus!=='failed')await this.edit(task,record,'failed').catch(()=>{});
       }else if(status.status==='expired'||status.status==='cancelled'){
         const resultStatus=status.status==='expired'?'expired':'rejected';
         const task={task_id:id,operation:status.operation};if(record.displayedStatus!==resultStatus)await this.edit(task,record,resultStatus).catch(()=>{});

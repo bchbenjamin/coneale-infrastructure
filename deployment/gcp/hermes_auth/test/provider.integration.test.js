@@ -67,6 +67,9 @@ before(async () => {
   approvalApi=createHttpServer((req,res)=>{
     res.setHeader('content-type','application/json');
     if(req.headers.authorization!=='Bearer approval-test-only'){res.statusCode=403;res.end('{}');return;}
+    if(req.method==='GET'&&req.url==='/v1/tasks/owner-overview'){
+      res.end(JSON.stringify({workers:[{node_id:'pi-fixture',status:'online',last_seen:'recent'}],pending:2,operations:[]}));return;
+    }
     if(req.method==='GET'&&req.url==='/v1/tasks/pending-approval?limit=200'){res.end(JSON.stringify({tasks:fixtureTasks}));return;}
     if(req.method==='POST'){
       const task=fixtureTasks.find(t=>req.url==='/v1/tasks/'+t.task_id+'/approve'||req.url==='/v1/tasks/'+t.task_id+'/cancel');
@@ -409,6 +412,11 @@ test('owner session manager requires authenticated cookie and CSRF', async () =>
  const manager=await call('/pi/auth/sessions');
  const managerHtml=await manager.text();
  assert.match(managerHtml,/Connected sessions/);
+ const overview=await call('/pi/auth/overview');
+ assert.equal(overview.status,200);
+ const overviewHtml=await overview.text();
+ assert.match(overviewHtml,/pi-fixture · online/);
+ assert.match(overviewHtml,/Pending Telegram approvals<\/dt><dd>2<\/dd>/);
  assert.equal((await call('/pi/auth/sessions/change',{csrf:'forged',operation:'revoke',grant:'x'})).status,403);
  const current=managerHtml.match(/name="csrf" value="([^"]+)"/)[1];
  assert.equal((await call('/pi/auth/sessions/logout',{csrf:current})).status,303);
@@ -447,4 +455,11 @@ test('legacy owner portal is read-only; owner decisions use Telegram buttons onl
   assert.equal(denied.status,410);
   assert.equal(decisions.length,0);
   assert.equal((await call(path+'/logout',{csrf})).status,303);
+});
+
+
+test('owner overview redirects anonymous requests to the session manager', async () => {
+  const response=await fetch(base+'/pi/auth/overview',{redirect:'manual'});
+  assert.equal(response.status,302);
+  assert.equal(response.headers.get('location'),'/pi/auth/sessions');
 });

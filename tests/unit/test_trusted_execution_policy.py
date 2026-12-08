@@ -108,3 +108,10 @@ def test_literal_inspection_does_not_confuse_search_terms_with_actions(command):
 ])
 def test_ambiguous_or_actual_high_impact_actions_still_require_approval(command):
     assert ScopeValidator.trusted_execution_requires_approval("shell", {"command": command})
+
+
+def test_remote_user_service_restart_requires_approval():
+    command = "ssh ubuntu@100.112.89.6 'systemctl --user restart coneale-tasks-update.service'"
+    assert ScopeValidator.trusted_execution_requires_approval("shell", {"command": command})
+    inspection = "ssh ubuntu@100.112.89.6 'systemctl --user status coneale-tasks.service'"
+    assert not ScopeValidator.trusted_execution_requires_approval("shell", {"command": inspection})

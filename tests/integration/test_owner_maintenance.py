@@ -27,6 +27,11 @@ def test_owner_maintenance_requires_telegram_bridge_and_runs_exact_approved_rele
         assert c.post(f"/v1/tasks/{tid}/approve",headers=hdr).status_code==403
         approval_client=store.issue_token("owner-approval-bridge-test","admin","owner",{"tasks:approve"})
         approval={"Authorization":"Bearer "+approval_client}
+        assert c.get("/v1/tasks/owner-overview",headers=hdr).status_code==403
+        overview=c.get("/v1/tasks/owner-overview",headers=approval).json()
+        assert overview["pending"]==1
+        assert overview["operations"][0]["task_id"]==tid
+        assert "payload" not in overview["operations"][0]
         assert c.get(f"/v1/tasks/{tid}/approval-status",headers=hdr).status_code==403
         assert c.get(f"/v1/tasks/{tid}/approval-status",headers=approval).json()["status"]=="approval_required"
         assert c.post(f"/v1/tasks/{tid}/approve",headers=admin).status_code==403

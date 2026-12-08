@@ -96,7 +96,7 @@ TRUSTED_HIGH_IMPACT_EXECUTABLES = {
 TRUSTED_HIGH_IMPACT_SHELL = re.compile(
     r"(?<![A-Za-z0-9_-])(?:wipefs|mkfs(?:\.[A-Za-z0-9_-]+)?|fdisk|parted|sfdisk|"
     r"rm|shred|truncate|mount|umount|reboot|shutdown|poweroff|halt)(?![A-Za-z0-9_-])"
-    r"|\bsystemctl\s+(?:stop|disable|restart|reboot|poweroff)\b"
+    r"|\bsystemctl\s+(?:-{1,2}[a-z][a-z0-9-]*(?:=[^\s;&|]+)?\s+)*(?:stop|disable|restart|reboot|poweroff)\b"
     r"|\bgit\s+(?:clean|reset)\b"
     r"|\bdd\b[^;&|\n]*(?:of=/dev/|of\s+/dev/)"
     r"|\b(?:chmod|chown)\b[^;&|\n]*\s-R(?:\s|$)",

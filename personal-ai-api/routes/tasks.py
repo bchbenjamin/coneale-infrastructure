@@ -229,6 +229,29 @@ def list_pending_approval(
     return {"tasks": [_approval_metadata(task) for task in get_store().list_pending_approval(limit)]}
 
 
+@router.get("/tasks/owner-overview")
+def get_owner_overview(client: dict = Depends(require_scope("tasks:approve"))):
+    """Return operational metadata for the owner console without payloads or logs."""
+    if client["client_type"] == "external-brain" or not client["client_id"].startswith("owner-approval-bridge-"):
+        raise HTTPException(403, "Approval relay identity required")
+    store = get_store()
+    workers = [
+        {key: node[key] for key in ("node_id", "status", "last_seen")}
+        for node in store.list_nodes()
+    ]
+    cutoff = (datetime.now(timezone.utc) - APPROVAL_TTL).isoformat()
+    with store.connect() as db:
+        pending = db.execute(
+            "SELECT count(*) FROM tasks WHERE status='approval_required' AND created_at>?", (cutoff,)
+        ).fetchone()[0]
+        operations = db.execute(
+            """SELECT task_id,target_node,operation,status,updated_at
+               FROM tasks WHERE status='failed' OR operation='owner_maintenance'
+               ORDER BY updated_at DESC,task_id LIMIT 12"""
+        ).fetchall()
+    return {"workers": workers, "pending": pending, "operations": [dict(row) for row in operations]}
+
+
 @router.get("/tasks/{task_id}")
 def get_task(task_id: str, client: dict = Depends(get_current_client)):
     task = get_store().get_task(task_id)
@@ -300,6 +323,11 @@ def get_approval_status(
         "approved": task["approved"], "operation": task["operation"],
         "target_node": task["target_node"], "updated_at": task["updated_at"],
         "exit_code": result.get("returncode") if isinstance(result, dict) else None,
+        "failure_category": (
+            "maintenance" if task["operation"] == OPERATION else "worker"
+        ) if task["status"] == "failed" else None,
+        "deployment_phase": result.get("deployment_phase") if task["operation"] == OPERATION else None,
+        "rollback": result.get("rollback") if task["operation"] == OPERATION else None,
         "verification": result.get("verification") if isinstance(result, dict) else None,
     }
 

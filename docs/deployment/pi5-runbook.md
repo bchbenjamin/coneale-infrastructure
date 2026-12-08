@@ -90,7 +90,7 @@ existing rule. Do not run broad apt autoremove as part of removing Firefox.
 System services:
 
     systemctl status personal-ai-api.service personal-ai-mcp.service personal-ai-node.service
-    systemctl status beeper.service lightdm.service wayvnc.service tailscaled.service
+    systemctl status lightdm.service wayvnc.service tailscaled.service
 
 Hermes user services:
 
@@ -99,9 +99,8 @@ Hermes user services:
 Local health:
 
     curl -fsS http://127.0.0.1:8000/health
-    curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:23373/v0/mcp
 
-The Beeper endpoint is OAuth-protected; HTTP 401 without an OAuth token can indicate that the local endpoint is running.
+The Pi is an execution worker; Beeper messaging is owned by Oracle and verified through the authenticated central MCP integration.
 
 ## Client credentials and Hermes
 

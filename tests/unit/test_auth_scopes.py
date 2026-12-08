@@ -15,6 +15,7 @@ from control_plane.authorization.scopes import (
     SCOPE_NODES_READ,
     SCOPE_TERMINAL_EXECUTE,
     SCOPE_NODES_ADMIN,
+    SCOPE_BEEPER_WRITE,
 )
 
 class TestAuthScopes(unittest.TestCase):
@@ -49,6 +50,12 @@ class TestAuthScopes(unittest.TestCase):
         # Admin scope supersedes
         admin_granted = {SCOPE_NODES_ADMIN}
         self.assertTrue(ScopeValidator.has_scope(admin_granted, SCOPE_TERMINAL_EXECUTE))
+
+    def test_beeper_write_is_separate_owner_grant(self):
+        read_grant = {"beeper:read"}
+        self.assertTrue(ScopeValidator.has_scope(read_grant, "beeper:read"))
+        self.assertFalse(ScopeValidator.has_scope(read_grant, SCOPE_BEEPER_WRITE))
+        self.assertTrue(ScopeValidator.has_scope({SCOPE_BEEPER_WRITE}, SCOPE_BEEPER_WRITE))
 
     def test_destructive_approval_detection(self):
         self.assertTrue(ScopeValidator.requires_explicit_approval("storage:format"))

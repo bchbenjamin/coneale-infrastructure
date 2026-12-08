@@ -19,6 +19,7 @@ SCOPE_NODES_ADMIN = "nodes:admin"
 SCOPE_TASKS_APPROVE = "tasks:approve"
 SCOPE_SESSIONS_READ = "sessions:read"
 SCOPE_BOX_EXECUTE = "box:execute"
+SCOPE_BEEPER_WRITE = "beeper:write"
 
 # External reasoning clients may request work, but must never administer nodes
 # or resolve the approval gate. Enforce this at token issuance and validation.
@@ -39,6 +40,7 @@ ALL_SCOPES = {
     SCOPE_BOX_EXECUTE,
     "box:read",
     "beeper:read",
+    SCOPE_BEEPER_WRITE,
 }
 ADMIN_SCOPES = set(ALL_SCOPES)
 

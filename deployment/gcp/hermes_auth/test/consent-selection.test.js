@@ -16,3 +16,12 @@ test('checkboxes unchecked by default and client identity escaped',()=>{
  assert.ok(html.includes('&lt;id&gt;'));
  assert.ok(!html.includes('<client>'));
 });
+test('Beeper write access is independently selectable and never implied by read access',()=>{
+ const requested=['beeper:read','beeper:write'];
+ assert.deepEqual(selectedConsentScopes(requested,{consent_version:'1','allow:beeper:read':'yes'}),{
+  allowed:['beeper:read'],denied:['beeper:write'],
+ });
+ assert.deepEqual(selectedConsentScopes(requested,{consent_version:'1','allow:beeper:write':'yes'}),{
+  allowed:['beeper:write'],denied:['beeper:read'],
+ });
+});

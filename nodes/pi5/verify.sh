@@ -12,7 +12,7 @@ check_service() {
 }
 
 echo '1. Core system services'
-for svc in beeper.service lightdm.service wayvnc.service tailscaled.service; do check_service "$svc"; done
+for svc in lightdm.service wayvnc.service tailscaled.service; do check_service "$svc"; done
 
 echo '\n2. Personal AI services'
 for svc in personal-ai-api.service personal-ai-mcp.service personal-ai-node.service; do check_service "$svc"; done
@@ -39,11 +39,7 @@ fi
 echo '\n6. Hermes local API'
 curl -fsS --max-time 5 http://127.0.0.1:8642/health || echo '  Hermes API unavailable'
 
-echo '\n7. Beeper local MCP endpoint'
-beeper_code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:23373/v0/mcp || echo 000)"
-printf '  Beeper endpoint: HTTP %s (401 is expected before OAuth)\n' "$beeper_code"
-
-echo '\n8. Essential state on microSD'
+echo '\n7. Essential state on microSD'
 if mountpoint -q /mnt/pi_data; then
   actual_uuid="$(findmnt -n -o UUID --target /mnt/pi_data 2>/dev/null || true)"
   expected_uuid="cbdf283b-2951-44de-945e-c082bf87f337"

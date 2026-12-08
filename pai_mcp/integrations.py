@@ -1,11 +1,9 @@
-"""Read-only, opt-in federation of existing MCP services, without model inference."""
+"""Opt-in federation of existing MCP services, without model inference."""
 from __future__ import annotations
 
 import asyncio
 import json
 import os
-import stat
-from pathlib import Path
 import httpx
 from typing import Any
 from mcp import ClientSession
@@ -14,26 +12,39 @@ from mcp.client.streamable_http import streamablehttp_client
 # Never accept caller-supplied URLs, headers, commands, or upstream tool aliases.
 SERVICES = {
     "box": ("https://mcp.box.simular.ai/mcp", "PAI_BOX_MCP_TOKEN", "box:read", frozenset({"box_list"})),
-    "beeper": ("http://127.0.0.1:23373/v0/mcp", "PAI_BEEPER_MCP_TOKEN", "beeper:read", frozenset({"get_accounts", "get_chat", "search_chats", "search_messages", "list_messages"})),
+    # Oracle Beeper is authoritative. This is the controller's loopback-only
+    # VCN tunnel, never the obsolete Pi-local Beeper test profile.
+    "beeper": ("http://127.0.0.1:23374/v0/mcp", "PAI_BEEPER_MCP_TOKEN", "beeper:read", frozenset({
+        "get_accounts", "search", "search_chats", "get_chat", "search_messages",
+        "list_messages", "download_attachment", "search_contacts",
+    })),
 }
 
-BEEPER_SOCKET = Path("/run/personal-ai-beeper.sock")
-
-def _beeper_socket_ready():
-    try:
-        return stat.S_ISSOCK(BEEPER_SOCKET.stat().st_mode)
-    except OSError:
-        return False
+_BEEPER_WRITE_TOOLS = frozenset({
+    "send_message", "upload_file", "start_chat", "edit_message", "react",
+    "archive_chat", "set_chat_reminder", "clear_chat_reminder",
+})
 
 BOX_PROBES = frozenset({"hostname", "uptime", "uname -m", "free -m"})
 
 
 def available_integrations(scopes: set[str]) -> dict[str, Any]:
-    return {"integrations": [
-        {"name": name, "configured": (_beeper_socket_ready() if name == "beeper" else bool(os.environ.get(token_env))), "allowed_tools": sorted(tools)}
-        for name, (_, token_env, scope, tools) in SERVICES.items()
-        if scope in scopes or "nodes:admin" in scopes
-    ]}
+    integrations = []
+    for name, (_, token_env, read_scope, read_tools) in SERVICES.items():
+        is_admin = "nodes:admin" in scopes
+        can_read = read_scope in scopes or is_admin
+        can_write = name == "beeper" and ("beeper:write" in scopes or is_admin)
+        if not can_read and not can_write:
+            continue
+        allowed_tools = set(read_tools) if can_read else set()
+        if can_write:
+            allowed_tools.update(_BEEPER_WRITE_TOOLS)
+        integrations.append({
+            "name": name,
+            "configured": bool(os.environ.get(token_env)),
+            "allowed_tools": sorted(allowed_tools),
+        })
+    return {"integrations": integrations}
 
 
 async def call_readonly(name: str, tool: str, arguments: dict[str, Any], scopes: set[str]) -> dict[str, Any]:
@@ -44,30 +55,30 @@ async def call_readonly(name: str, tool: str, arguments: dict[str, Any], scopes:
         raise PermissionError("Integration scope required")
     if tool not in tools:
         raise PermissionError("Tool is not on the read-only allowlist")
-    if name == "beeper":
-        if not _beeper_socket_ready():
-            raise RuntimeError("Headless Beeper bridge is not configured")
-        request=json.dumps({"tool":tool,"arguments":arguments},ensure_ascii=False).encode()+b"\n"
-        if len(request)>8192:
-            raise ValueError("Integration arguments exceed 8 KiB")
-        async with asyncio.timeout(35):
-            reader,writer=await asyncio.open_unix_connection(str(BEEPER_SOCKET),limit=100001)
-            try:
-                writer.write(request)
-                await writer.drain()
-                raw=await reader.readline()
-                response=json.loads(raw)
-            finally:
-                writer.close()
-                await writer.wait_closed()
-        if not response.get("ok"):
-            raise RuntimeError("Headless Beeper read failed")
-        return {"integration":name,"tool":tool,"is_error":False,"result":response["result"]}
+    return await _call_upstream_mcp(name, url, token_env, tool, arguments)
+
+
+async def call_beeper_write(tool: str, arguments: dict[str, Any], scopes: set[str]) -> dict[str, Any]:
+    """Invoke a bounded Beeper write tool only for an owner-granted write scope."""
+    if "beeper:write" not in scopes and "nodes:admin" not in scopes:
+        raise PermissionError("Beeper write scope required")
+    if tool not in _BEEPER_WRITE_TOOLS:
+        raise PermissionError("Tool is not on the Beeper write allowlist")
+    url, token_env, _, _ = SERVICES["beeper"]
+    return await _call_upstream_mcp("beeper", url, token_env, tool, arguments)
+
+
+async def _call_upstream_mcp(name: str, url: str, token_env: str, tool: str,
+                             arguments: dict[str, Any]) -> dict[str, Any]:
+    encoded_arguments = json.dumps(arguments, ensure_ascii=False).encode()
+    # Beeper supports small file attachments; keep its upload payload bounded
+    # to the documented ~7 MB cap while all other federated arguments stay tiny.
+    max_argument_bytes = 8 * 1024 * 1024 if name == "beeper" and tool == "upload_file" else 8192
+    if len(encoded_arguments) > max_argument_bytes:
+        raise ValueError("Integration arguments exceed the allowed size limit")
     token = os.environ.get(token_env)
     if not token:
         raise RuntimeError("Integration not configured")
-    if len(json.dumps(arguments, ensure_ascii=False).encode()) > 8192:
-        raise ValueError("Integration arguments exceed 8 KiB")
     try:
         async with asyncio.timeout(35):
             async with streamablehttp_client(url, headers={"Authorization": f"Bearer {token}"}, timeout=15, sse_read_timeout=30, httpx_client_factory=lambda **kw: httpx.AsyncClient(**kw, trust_env=False, follow_redirects=False)) as (read, write, _):

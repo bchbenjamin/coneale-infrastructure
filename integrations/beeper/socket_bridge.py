@@ -1,3 +1,4 @@
+# LEGACY ONLY: Pi-local hermes-test profile; production messaging belongs to Oracle.
 """One request per systemd-activated Unix socket; fixed read-only CLI operations."""
 import json
 import os

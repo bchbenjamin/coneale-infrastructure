@@ -67,10 +67,6 @@ display:
 
 services:
   systemd_system:
-    - name: "beeper.service"
-      role: "Beeper Desktop Messaging Service"
-      user: "bchbenjamin"
-      auto_start: true
     - name: "lightdm.service"
       role: "Headless Labwc Desktop Session"
       auto_start: true
@@ -95,11 +91,6 @@ integrations:
     home_dir: "/home/bchbenjamin/.hermes-pi"
     upstream_provider: "ai-gateway (https://ai.bchbenjamin.in/codex/v1)"
     api_server: "127.0.0.1:8642"
-  beeper:
-    version: "4.3.340-arm64"
-    appimage_path: "/home/bchbenjamin/Applications/Beeper-4.3.340-arm64.AppImage"
-    api_endpoint: "http://127.0.0.1:23373/v0/mcp"
-    mcp_auth: "oauth2"
   computer_use:
     binary_path: "/usr/local/bin/computer-use-linux"
     version: "v0.7.59"

@@ -2,7 +2,7 @@
 import urllib.request
 from typing import Dict, Any
 
-def check_beeper_api(host: str = "127.0.0.1", port: int = 23373) -> Dict[str, Any]:
+def check_beeper_api(host: str = "127.0.0.1", port: int = 23374) -> Dict[str, Any]:
     url = f"http://{host}:{port}/v0/mcp"
     try:
         req = urllib.request.Request(url)

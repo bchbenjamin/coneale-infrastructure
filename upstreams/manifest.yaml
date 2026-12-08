@@ -36,10 +36,10 @@ dependencies:
     architecture: "arm64"
     license: "Proprietary"
     install_method: "AppImage execution in persistent user home (~/Applications/Beeper-4.3.340-arm64.AppImage)"
-    integration_method: "Local REST & MCP API on 127.0.0.1:23373/v0/mcp with OAuth 2.0 PKCE"
+    integration_method: "Oracle controller private VCN tunnel on 127.0.0.1:23374/v0/mcp with OAuth 2.0 PKCE"
     patches: []
     verification:
-      command: "curl -s -i http://127.0.0.1:23373/v0/mcp"
+      command: "curl -s -i http://127.0.0.1:23374/v0/mcp"
       expected_status: 401
 
   morphic:

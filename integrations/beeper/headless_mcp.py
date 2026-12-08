@@ -1,3 +1,4 @@
+# LEGACY ONLY: Pi-local hermes-test profile; production messaging belongs to Oracle.
 """Local, read-only MCP for a previously authenticated official Beeper CLI target.
 
 No credential handling, network listener, shell invocation, or arbitrary CLI

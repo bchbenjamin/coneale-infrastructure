@@ -74,6 +74,7 @@ for(const f of document.querySelectorAll('form')){
 `;
 const LABELS = {
  'beeper:read':['Read connected messages','Read data made available by the Beeper integration.'],
+ 'beeper:write':['Send and manage messages','Send messages and make the listed chat changes through Beeper.'],
  'box:execute':['Run Box tasks','Request execution in the connected Box.'],
  'box:read':['Read Box status','Inspect the connected Box.'],
  'context:read':['Read shared memory','Retrieve authorized shared context.'],

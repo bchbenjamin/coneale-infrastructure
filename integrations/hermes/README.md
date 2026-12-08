@@ -6,7 +6,7 @@ Hermes is the agent runtime and context/memory layer on the Raspberry Pi 5. It r
 
 - **AI Gateway**: `https://ai.bchbenjamin.in/codex/v1` for inference only. It has no device or personal-context permissions.
 - **Personal AI MCP**: `http://127.0.0.1:8765/mcp` (Streamable HTTP) for Hermes on the Pi. Configure a dedicated API-issued `PAI_API_TOKEN` with only the scopes Hermes needs.
-- **Beeper**: `http://127.0.0.1:23373/v0/mcp`, OAuth-protected local MCP.
+- **Beeper**: Oracle-hosted Beeper is exposed through the authenticated Oracle Personal AI MCP with separate `beeper:read` and owner-granted `beeper:write` scopes. The Pi execution worker must not connect to its obsolete local Beeper test profile.
 - **Simular Box**: `https://mcp.box.simular.ai/mcp`, authenticated remote execution sandbox.
 - **Pi desktop control**: preserve Hermes native Computer Use with native Wayland enabled. The upstream computer-use-linux stdio MCP can also be registered locally using command computer-use-linux and args ["mcp"]; review the resulting tool list to avoid duplicate overlapping controllers.
 

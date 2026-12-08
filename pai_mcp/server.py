@@ -22,7 +22,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from pai_mcp.instructions import BRAIN_INSTRUCTIONS
 from control_plane.execution_placement import is_control_plane_node_id, PLACEMENT_ERROR, PLACEMENT_POLICY, NO_WORKERS
 from control_plane.config import api_base_url
-from pai_mcp.integrations import available_integrations, call_readonly
+from pai_mcp.integrations import available_integrations, call_readonly, call_beeper_write
 from pai_mcp.integrations import call_box_probe, list_custom_integrations, call_custom_integration
 from pai_mcp.hermes_sessions import list_native_conversations as _list_native_conversations
 from pai_mcp.hermes_sessions import read_native_conversation as _read_native_conversation
@@ -417,7 +417,7 @@ def discover_addons(query: str = "") -> dict[str, Any]:
         "study-notes": ["read_shared_skill","study_list_resources","study_prepare_sources","study_inspect_sources","study_extract_figures","study_get_generation_packet","study_submit_section","study_validate_notes","study_package_notes","study_get_job","study_read_artifact","study_result"],
         "owner-soul": ["read_owner_soul","get_task"],
         "browser": ["browser_fetch","browser_start","browser_action","get_task"],
-        "beeper": ["list_integrations","read_integration"],
+        "beeper": ["list_integrations","read_integration","write_integration"],
         "simular_box": ["list_integrations","read_integration","box_health_probe"],
         "shared_memory": ["query_context","read_context_document","remember_context"],
         "knowledge": ["submit_task","get_task"],
@@ -639,6 +639,20 @@ async def read_integration(integration: str, tool: str, arguments: dict[str, Any
     if integration.startswith("custom-"):
         return await call_custom_integration(identity,integration,tool,arguments)
     return await call_readonly(integration, tool, arguments, set(identity["scopes"]))
+
+
+@server.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True))
+async def write_integration(integration: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Invoke an allowlisted Oracle Beeper write action.
+
+    Requires an owner-issued beeper:write scope and the separate upstream
+    Beeper grant. The external client cannot add this scope to itself. Keep the
+    client confirmation UI enabled for messaging and chat changes.
+    """
+    if integration != "beeper":
+        raise PermissionError("Only Oracle Beeper supports write operations")
+    identity = await asyncio.to_thread(client_capabilities)
+    return await call_beeper_write(tool, arguments, set(identity["scopes"]))
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))

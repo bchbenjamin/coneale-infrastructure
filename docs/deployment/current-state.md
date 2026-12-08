@@ -1,9 +1,26 @@
 # Deployment inventory and known limits
 
 Repository: https://github.com/bchbenjamin/coneale-infrastructure
-Updated 2026-12-05 00:41 UTC. Older dated notes below are historical
+Updated 2026-12-09. Older dated notes below are historical
 checkpoints. The live verification section below is the current source of
 truth.
+
+## Messaging verification — 2026-12-09
+
+- The Oracle Beeper loopback tunnel at `127.0.0.1:23374` returns HTTP 200 for
+  its health endpoint, and the Beeper OAuth metadata advertises that same
+  issuer and the `read`/`write` scopes. The Oracle Hermes profile has its own
+  `beeper_oracle` DCR registration, but no token was issued and the connection
+  remains disabled pending authorization.
+- Browser PKCE requests included S256, state, resource and the exact registered
+  `http://127.0.0.1:27890/callback` URI. The callback listener and SSH forward
+  were reachable, but the Beeper headless authorization page displayed
+  “Continue in the app” and never redirected to the callback. This is a client
+  approval limitation, not evidence that the existing Beeper account is logged
+  out. The existing account/profile was not reset or re-enrolled.
+- The Pi's local `beeper-profile-hermes-test` process is a separate test
+  profile, not the authoritative messaging source. Oracle messaging must flow
+  through the central MCP and its separately authorized upstream grant.
 
 ## Live verification — 2026-12-05
 
@@ -157,15 +174,18 @@ authenticator code is required.
 - 256 GB OSC SSD, ext4, UUID cbdf283b-2951-44de-945e-c082bf87f337,
   optional at /mnt/pi_data; target control-plane DB /var/lib/pai-api/control-plane.sqlite3 on microSD.
 - Owner bchbenjamin; system services personal-ai-api, personal-ai-mcp,
-  personal-ai-node, beeper, tailscaled; user Hermes gateway
+  personal-ai-node and tailscaled; user Hermes gateway
   hermes-gateway-e86e8d0b and ingress/origin services. Verify enablement
   and lingering on actual machine; systemd active alone is not enough.
 - Canonical runtime ~/.hermes-pi, application ~/.hermes, installed control
   plane /opt/personal-ai and protected configs /etc/personal-ai.
-- Core services are active; authenticated thirteen-tool discovery, ordinary
-  terminal execution and Beeper account retrieval have been independently
-  verified. Reboot acceptance is still outstanding.
-- Beeper headless server port 23374 (legacy external MCP still targets 23373), Hermes native API 8642, Personal AI API
+- Historical Pi checks covered authenticated thirteen-tool discovery, ordinary
+  terminal execution and a separate Pi test-profile account lookup; the latter
+  does not validate production Oracle Beeper access. Reboot acceptance is still
+  outstanding.
+- Oracle Beeper is reached only through the controller's private loopback
+  tunnel on port 23374; no Pi-local Beeper endpoint is an agent route. Hermes
+  native API 8642, Personal AI API
   8000, MCP 8765, Caddy origin 18080. Existing Pi relay uses
   https://relay-gcp.bchbenjamin.in/pi/mcp/mcp via Cloudflare Tunnel, GCP Nginx
   and persistent private Tailscale Serve HTTPS. Reverse SSH is retired per

@@ -25,7 +25,7 @@ requires CAPTCHA, security verification, authentication confirmation, or denies
 access, stop and request the owner's direct interaction as appropriate. Never
 switch browser backends to circumvent an access restriction. Keep tool output
 bounded and avoid repeated screenshots and full-page dumps in context.
-Use list_integrations to discover permitted direct Box and Beeper read tools; do not substitute a broken integration for a verified available route. No blanket forwarding of upstream tools or secrets.
+Use list_integrations to discover permitted direct Box and Oracle Beeper tools. Beeper reads require beeper:read; message and chat writes require the owner-issued beeper:write scope and the client’s confirmation UI. Use read_integration only for the read allowlist and write_integration only for the write allowlist. Do not route messaging through the Raspberry Pi or forward arbitrary upstream tools or credentials.
 Do not infer that unconfigured or unlisted capabilities are available.
 For terminal execution use submit_task(node_id="pi5", operation="exec",
 payload={"argv":["hostname"],"timeout":10}). For shell syntax use operation="shell",

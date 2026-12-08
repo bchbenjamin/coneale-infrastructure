@@ -24,12 +24,6 @@ mcp_servers:
     trust: untrusted
     timeout: 300
     connect_timeout: 60
-  beeper:
-    url: http://127.0.0.1:23373/v0/mcp
-    auth: oauth
-    trust: untrusted
-    timeout: 120
-    connect_timeout: 15
   personal_ai:
     url: http://127.0.0.1:8765/mcp
     headers:
@@ -37,6 +31,8 @@ mcp_servers:
     trust: untrusted
     timeout: 300
     connect_timeout: 20
+  # Oracle Beeper is surfaced by the authenticated Personal AI MCP, not by a
+  # Pi-local Beeper profile. Keep the Pi an execution worker.
   # Upstream local stdio MCP. Keep it local; never expose as an unauthenticated HTTP service.
   computer-use-linux:
     command: computer-use-linux

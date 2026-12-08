@@ -1,6 +1,10 @@
 // Dedicated Coneale admin ingress. No OAuth issuer, introspection or MCP proxy.
 const ORIGIN='https://coneale.bchbenjamin.in';
-const UPSTREAM='https://relay-gcp.bchbenjamin.in';
+// Call the Oracle tunnel origin directly. Routing this Worker back through the
+// public relay re-enters the relay's path Worker and can fail with Cloudflare
+// error 1033 instead of reaching the admin application.
+const UPSTREAM='https://coneale-origin.bchbenjamin.in';
+const ALLOWED_REDIRECT_ORIGINS=new Set([UPSTREAM,'https://relay-gcp.bchbenjamin.in']);
 const GET=new Set(['/pi/auth/sessions','/pi/auth/connections']);
 const POST=new Set(['/pi/auth/sessions/login','/pi/auth/sessions/change','/pi/auth/sessions/logout','/pi/auth/connections']);
 const COOKIES=new Set(['__Host-hermes-grant-admin','__Host-hermes-grant-admin.sig','__Host-hermes-owner-csrf','__Host-hermes-owner-csrf.sig']);
@@ -37,7 +41,7 @@ export async function handle(request,upstreamFetch=fetch){
   const location=response.headers.get('location');
   if(location){
     const target=new URL(location,UPSTREAM);
-    if(target.origin!==UPSTREAM||!GET.has(target.pathname)||target.search||target.hash)return error(502);
+    if(!ALLOWED_REDIRECT_ORIGINS.has(target.origin)||!GET.has(target.pathname)||target.search||target.hash)return error(502);
     out.set('location',target.pathname);
   }
   const cookies=typeof response.headers.getAll==='function'?response.headers.getAll('Set-Cookie'):response.headers.getSetCookie?.();

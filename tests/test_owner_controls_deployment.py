@@ -75,6 +75,8 @@ def test_production_maintenance_executor_is_fixed_and_installed_with_rollback_su
     assert "ProtectSystem=full" in unit and "NoNewPrivileges=yes" in unit
     assert "ProtectHome=read-only" in unit
     assert "BindReadOnlyPaths=/home/opc/.ssh/pai-pi-execution-ed25519 /home/opc/.ssh/known_hosts" in unit
+    assert "UNIT_PATH = pathlib.Path(\"/etc/systemd/system/coneale-maintenance-executor.service\")" in executor
+    assert '"systemctl", "--no-block", "restart", "coneale-maintenance-executor.service"' in executor
     assert "StateDirectory=coneale-maintenance" in unit
     assert 'executor_substate" == running' in installer
     assert "owner_action_required" not in executor

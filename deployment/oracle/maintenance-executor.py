@@ -34,6 +34,7 @@ ALLOWED_DEPLOY_SCRIPT = "deployment/oracle/update-owner-controls.sh"
 POLL_SECONDS = 5
 MAX_SECONDS = 900
 SCRIPT_PATH = pathlib.Path(__file__)
+UNIT_PATH = pathlib.Path("/etc/systemd/system/coneale-maintenance-executor.service")
 PI_SSH_KEY = pathlib.Path("/home/opc/.ssh/pai-pi-execution-ed25519")
 PI_KNOWN_HOSTS = pathlib.Path("/home/opc/.ssh/known_hosts")
 SAFE_INSTALL_FAILURE = re.compile(
@@ -316,6 +317,7 @@ def execute(task: dict[str, Any]) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     loaded_mtime = SCRIPT_PATH.stat().st_mtime_ns
+    loaded_unit_mtime = UNIT_PATH.stat().st_mtime_ns
     store = get_store()
     for interrupted in store.fail_interrupted_maintenance():
         audit(interrupted, "maintenance_executor_interrupted", "failed", {"replayed": False})
@@ -332,9 +334,24 @@ def main() -> None:
             "release": str((task.get("payload") or {}).get("release", (task.get("payload") or {}).get("revision", "")))[:40],
         })
         execute(task)
-        # A deployment may replace this script while this process is running.
-        # Re-exec only after recording the task outcome, so the upgraded worker
-        # takes effect without stopping itself mid-transaction.
+        # A deployment can change this unit's filesystem sandbox as well as
+        # its Python source. Re-exec applies code changes only; it cannot
+        # replace the current mount namespace. Request a non-blocking restart
+        # after the task outcome is durable so systemd creates a fresh sandbox.
+        current_unit_mtime = UNIT_PATH.stat().st_mtime_ns
+        if current_unit_mtime != loaded_unit_mtime:
+            restart = subprocess.run(
+                ["systemctl", "--no-block", "restart", "coneale-maintenance-executor.service"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=8, check=False,
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"},
+            )
+            if restart.returncode == 0:
+                LOG.info(json.dumps({"event": "maintenance_executor_sandbox_restart_requested"}))
+                os._exit(0)
+            LOG.error(json.dumps({"event": "maintenance_executor_sandbox_restart_failed", "status": restart.returncode}))
+        # Re-exec only after recording the task outcome, so updated Python code
+        # takes effect without stopping the executor mid-transaction.
         if SCRIPT_PATH.stat().st_mtime_ns != loaded_mtime:
             os.execv(sys.executable, [sys.executable, str(SCRIPT_PATH)])
 

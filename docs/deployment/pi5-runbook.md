@@ -131,7 +131,7 @@ Save the returned token mode 0600 at ~/.config/personal-ai/context-index-token. 
 
 The indexer submits files to the API; it does not open the database.
 
-Put the Hermes-specific token in the Hermes environment file as PAI_API_TOKEN (mode 0600), then add the Personal AI MCP endpoint from integrations/hermes/config.template.yaml. Keep Beeper OAuth and computer-use-linux stdio MCP local to Hermes.
+Put the Hermes-specific token in the Hermes environment file as PAI_API_TOKEN (mode 0600), then add the Personal AI MCP endpoint from integrations/hermes/config.template.yaml. Keep computer-use-linux local to Hermes. Oracle Beeper is exposed only through the central Personal AI MCP; do not configure a Pi-local Beeper endpoint or initiate Beeper account/OAuth setup on the execution worker.
 
 If computer-use-linux is not already installed, use the upstream Hermes integration:
 

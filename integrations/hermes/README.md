@@ -15,7 +15,7 @@ Hermes is the agent runtime and context/memory layer on the Raspberry Pi 5. It r
 1. Copy `config.template.yaml` to `$HERMES_HOME/config.yaml`.
 2. Copy `env.template` to `$HERMES_HOME/.env` and populate the AI Gateway key, a dedicated Personal AI client token, and the Box key if used.
 3. Set the env file to mode `0600`.
-4. Keep the Beeper OAuth consent flow local to the Pi.
+4. Do not configure Beeper on the Pi. Oracle Beeper is the sole messaging source and is exposed through the scoped central Personal AI MCP. If that integration is unavailable, check `list_integrations` and report the upstream authorization blocker; do not start another Beeper browser OAuth or account-enrollment flow on the worker.
 5. Restart the Hermes user service and verify each MCP connection independently.
 
 Do not reuse the AI Gateway key as a Personal AI API credential. Client credentials are separate and revocable.

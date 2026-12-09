@@ -14,9 +14,11 @@ Never reuse the Coneale Tasks token or credentials. Do not log out the existing 
 
 ## OAuth authorization behavior
 
-Hermes registers an independent OAuth client named for the Coneale/Hermes integration. Its loopback callback must be reachable from the browser through the temporary SSH port forward, and the authorization URL must use the exact issuer and port advertised by Beeper. Do not probe or reopen a one-time authorization URL after the owner has approved it; start a fresh flow if its short-lived code expires.
+Do not restart browser OAuth for the headless Server. The live Oracle instance reports Beeper 4.3.386. Its public OAuth metadata advertises only `authorization_code`, `none` client authentication and PKCE S256; it does not advertise a device-code or client-credentials grant. The flow already tested for the dedicated Hermes client ends at **“Continue in the app”** and never invokes the registered loopback callback.
 
-The Beeper Server headless consent page may display **“Continue in the app”** without returning an authorization code. That is a known headless-server limitation: the owner must complete the client approval in Beeper's app UI. This does not mean the existing Beeper account is logged out, and does not call for account re-enrollment. If the app approval cannot be completed, the OAuth client grant is still pending and MCP calls must remain unconfigured.
+This is an upstream headless client-authorization limitation, separate from the Beeper account being signed in and ready. The official auth guide documents token creation in **Beeper Desktop → Settings → Integrations → Approved connections**, or OAuth/PKCE; it does not document a headless Server API to mint and durably store an application token. CLI email setup is account setup, not a supported durable API-token provisioning path: the current CLI source stores the returned Matrix access token as the API bearer. Upstream issue #14 records that such a token can later fail with `Token not found`; issue #48 and PR #49 concern live validation diagnostics, not token provisioning, and PR #49 is still open. Do not repeat account enrollment, reuse the Coneale Tasks credential, copy an unverified Desktop token to this Server, or bypass the server's bearer authentication.
+
+When Beeper provides a supported way to create a durable credential for this headless Server, authorize a distinct Hermes/Coneale grant with only the required `read` and `write` permissions and store it in the protected Oracle MCP environment. Until then, the correct state is unavailable for messaging; do not report successful chat access or delivery.
 
 ## Central MCP behavior
 

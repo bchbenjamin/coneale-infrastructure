@@ -13,6 +13,11 @@ def test_study_tools_scope_and_worker(monkeypatch):
     monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["terminal:execute","files:read"]})
     with pytest.raises(PermissionError):m.study_package_notes("a"*32)
     assert m.study_list_resources()["node"]=="pi5"
+    assert m.study_resume()["payload"]["argv"][3]=="jobs"
+    assert m.study_resume("a"*32)["payload"]["argv"][3]=="workflow"
+    with pytest.raises(PermissionError):m.study_advance("a"*32)
+    with pytest.raises(PermissionError):m.study_review_section("a"*32,1,[],{},[])
+
     with pytest.raises(ValueError):m._study_task("arbitrary",{})
 
 def test_study_preview_result_checks_task_and_image(monkeypatch):

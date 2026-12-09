@@ -40,6 +40,11 @@ def test_external_brain_shared_memory_and_approval(tmp_path, monkeypatch):
         assert c.post(f"/v1/tasks/{task['task_id']}/approve", headers=headers).status_code == 403
         assert c.post(f"/v1/tasks/{task['task_id']}/cancel", headers=headers).status_code == 403
         assert c.get(f"/v1/tasks/{task['task_id']}", headers=reader_headers).status_code == 403
+        checkpoints = c.post("/v1/context/query",headers=headers,json={"query":"project progress"}).json()["execution_checkpoints"]
+        assert task["task_id"] in {x["task_id"] for x in checkpoints}
+        assert all("payload" not in x and "result" not in x and "error" not in x for x in checkpoints)
+        other = c.post("/v1/context/query",headers=reader_headers,json={"query":"project progress"}).json()["execution_checkpoints"]
+        assert other == []
         assert store.verify_audit_chain()
 
 

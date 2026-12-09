@@ -77,6 +77,7 @@ api_files=(
  control-plane/task-router/router.py
  personal-ai-api/routes/nodes.py
  personal-ai-api/routes/tasks.py
+ personal-ai-api/routes/context.py
  personal-ai-api/auth/oauth_introspection.py
  pai_mcp/server.py
  pai_mcp/integrations.py

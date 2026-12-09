@@ -58,7 +58,19 @@ def query_context(
     body: ContextQuery, client: dict = Depends(require_scope("context:read"))
 ):
     results = get_store().query_context(body.query, body.limit)
-    return {"query": body.query, "results": results}
+    # The existing durable tasks table is the checkpoint ledger. Never duplicate
+    # commands, raw output, errors, source contents or other clients' tasks.
+    with get_store().connect() as db:
+        checkpoints = db.execute(
+            """SELECT task_id,target_node,operation,status,requires_approval,approved,
+                      created_at,updated_at,completed_at
+               FROM tasks WHERE client_id=? AND user_identity=?
+               ORDER BY updated_at DESC,task_id DESC LIMIT 12""",
+            (client["client_id"],client["user"]),
+        ).fetchall()
+    return {"query": body.query, "results": results,
+            "execution_checkpoints": [dict(r) for r in checkpoints]}
+
 
 
 class ExternalMemoryBody(BaseModel):

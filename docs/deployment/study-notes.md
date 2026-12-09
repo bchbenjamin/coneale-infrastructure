@@ -11,3 +11,6 @@ Beeper adapter accepts already-downloaded attachments and validated group/attach
 
 ## Acceptance
 Synthetic fixtures verify PDF labels, range slicing, source deduplication, actual image rendering, exact headings, citations, stale-package rejection, ZIP reassembly and unsafe inputs. Structural validation is not a semantic verifier: perform a model review using actual source pages. No real Notion import or full textbook/model quality acceptance until the owner supplies real sources. No always-on service; no production workload on Oracle.
+
+## Resumable review workflow
+The staged worker supports jobs, workflow, advance, review_section, and extract_office_figure. Resume by job ID; use the next-step packet rather than restarting extraction. Complete ZIP generation requires each topic's recorded current-revision review. PNG/JPEG Office images are preserved with original bytes and provenance; full Office layout/vector rendering remains unsupported. Real source ingestion and model generation, authenticated attachment collection, and actual Telegram/Notion delivery still require integration acceptance. Install the reviewed worker and skill on Pi5 alongside the MCP release; server deployment alone does not update the worker.

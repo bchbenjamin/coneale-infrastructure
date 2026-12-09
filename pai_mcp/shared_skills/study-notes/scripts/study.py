@@ -197,8 +197,61 @@ def open_page(d,m,source_id,page):
     s,p=source(d,m,source_id);page_ok(s,page);require(p.suffix==".pdf","PDF page required")
     doc=pdf.open(p);return doc,doc[page-1]
 
+def office_media(p,page):
+    """Resolve only images actually referenced by the selected document/slide."""
+    import posixpath
+    with zipfile.ZipFile(p) as z:
+        if p.suffix==".docx":
+            members=["word/document.xml"]
+            prefix="word/media/"
+        elif p.suffix==".pptx":
+            members=sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml",n)),key=lambda n:int(re.search(r"(\d+)\.xml",n).group(1)))
+            prefix="ppt/media/"
+        else:raise ValueError("Office document required")
+        require(1<=page<=len(members),"Invalid source page")
+        member=members[page-1]
+        rel=posixpath.join(posixpath.dirname(member),"_rels",posixpath.basename(member)+".rels")
+        if rel not in z.namelist():return []
+        def xml(name):
+            require(z.getinfo(name).file_size<=4*1024**2,"Oversized Office XML")
+            return ET.fromstring(z.read(name))
+        used={v for elem in xml(member).iter() for k,v in elem.attrib.items() if k in ("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed","{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")}
+        result=[]
+
+        for item in xml(rel):
+            rid=item.get("Id","");target=item.get("Target","")
+            if rid not in used or not item.get("Type","").endswith("/image") or item.get("TargetMode")=="External":continue
+            resolved=posixpath.normpath(posixpath.join(posixpath.dirname(member),target))
+            if not resolved.startswith(prefix) or resolved not in z.namelist():continue
+            suffix=Path(resolved).suffix.lower()
+            if suffix not in (".png",".jpeg",".jpg"):continue
+            info=z.getinfo(resolved)
+            if not 0<info.file_size<=12*1024**2:continue
+            result.append({"kind":"office-original-raster","media_id":rid,"member":resolved,"bytes":info.file_size})
+        return result[:50]
+
+def extract_office_figure(job_id,source_id,page,media_id,caption):
+    d,m=job(job_id);s,p=source(d,m,source_id);page_ok(s,page)
+    require(isinstance(caption,str) and 0<len(caption)<=400,"Caption required")
+    matches=[x for x in office_media(p,page) if x["media_id"]==media_id]
+    require(len(matches)==1,"Unknown or ambiguous source image")
+    member=matches[0]["member"]
+    with zipfile.ZipFile(p) as z:raw=z.read(member)
+    pix=pdf.Pixmap(raw);require(pix.width*pix.height<=24000000,"Image exceeds pixel limit")
+
+    require(len(m["figures"])<150,"Too many figures")
+    fid="fig-"+uuid.uuid4().hex[:12]
+    name="images/"+fid+Path(member).suffix.lower()
+    (d/name).write_bytes(raw)
+    m["figures"][fid]={"source_id":source_id,"page":page,"caption":caption,"path":name,"sha256":digest(d/name),"office_member":member}
+    m["revision"]+=1;write_json(d/"manifest.json",m)
+    return {"id":fid,**m["figures"][fid],"markdown":f"![{caption.replace(']','')} ]({name})"}
+
 def figures(job_id,source_id,page):
-    d,m=job(job_id);doc,pg=open_page(d,m,source_id,page)
+    d,m=job(job_id);s,p=source(d,m,source_id);page_ok(s,page)
+    if p.suffix in (".pptx",".docx"):
+        return {"page":page,"candidates":office_media(p,page),"warning":"Original embedded raster images only; slide layout, vector shapes and linked images are not rendered."}
+    doc,pg=open_page(d,m,source_id,page)
     with doc:
         boxes=[]
         for v in pg.get_image_info():
@@ -267,7 +320,7 @@ def write_section(job_id,topic_index,markdown,append=False):
     f.write_text(text,encoding="utf-8");m["revision"]+=1;write_json(d/"manifest.json",m)
     return {"topic_index":topic_index,"chars":len(text)}
 
-def validate(job_id):
+def validate(job_id,persist=True):
     d,m=job(job_id);issues=[];covered=[];used=set()
     valid_refs={(s["id"],n) for s in m["sources"] for n in s["pages"] if s["role"]!="syllabus"}
     figures={v["path"]:v for v in m["figures"].values()}
@@ -292,10 +345,12 @@ def validate(job_id):
                 used.add(name)
         if len(issues)==before:covered.append(i)
     report={"structural_pass":not issues,"covered":covered,"total_topics":len(m["topics"]),"issues":issues,"used_images":sorted(used),"semantic_review":"Required: model must verify factual support, equations, examples and figure placement; structure alone does not establish correctness."}
-    write_json(d/"validation.json",report);return report
+    if persist:write_json(d/"validation.json",report)
+    return report
 
 def package(job_id,allow_partial=False):
     d,m=job(job_id);v=validate(job_id);require(v["structural_pass"] or (allow_partial and all(x.startswith("Missing topic") or x.endswith(": source gap") for x in v["issues"])),"Structural validation failed")
+    require(allow_partial or len(reviewed_topics(d,m))==len(m["topics"]),"Current source-grounded semantic review required for every topic")
     notes="\n\n".join((d/"sections"/f"{i}.md").read_text(encoding="utf-8").strip() for i in range(1,len(m["topics"])+1) if (d/"sections"/f"{i}.md").is_file())+"\n"
     require(notes.strip(),"No notes")
     # Human-readable citations, retaining provenance and exact source page.
@@ -307,7 +362,7 @@ def package(job_id,allow_partial=False):
         for n in v["used_images"]:z.write(d/n,n)
     with zipfile.ZipFile(tmp) as z:require(z.testzip() is None,"ZIP integrity failed")
     os.replace(tmp,out);m["packaged_revision"]=m["revision"];write_json(d/"manifest.json",m)
-    return {"job_id":job_id,"artifact":str(out),"bytes":out.stat().st_size,"sha256":digest(out),"structural_pass":v["structural_pass"],"notion_import_verified":False}
+    return {"job_id":job_id,"artifact":str(out),"bytes":out.stat().st_size,"sha256":digest(out),"structural_pass":v["structural_pass"],"semantic_review_recorded":len(reviewed_topics(d,m))==len(m["topics"]),"partial_requested":allow_partial,"notion_import_verified":False}
 
 def artifact(job_id,offset=0,limit=12000):
     d,m=job(job_id);p=d/"notes.zip";require(p.is_file() and m.get("packaged_revision")==m["revision"],"Package current notes first")
@@ -349,7 +404,83 @@ def read_section(job_id,topic_index,offset=0,limit=MAX_TEXT):
     require(type(topic_index)==int and 1<=topic_index<=len(m["topics"]),"Invalid topic")
     return bounded_text((d/"sections"/f"{topic_index}.md").read_text(encoding="utf-8"),offset,limit)
 
-ACTIONS={"resources":list_resources,"probe":inspect_resource,"prepare":prepare,"status":status,"read_page":read_page,"figures":figures,"preview":preview,"figure_preview":figure_preview,"crop":crop,"ocr":ocr,"write_section":write_section,"validate":validate,"package":package,"artifact":artifact,"prompt":get_prompt,"search":search,"read_section":read_section}
+def review_section(job_id,topic_index,evidence,checks,issues):
+    """Record a separate model review, not an automated factual guarantee."""
+    d,m=job(job_id)
+    require(type(topic_index)==int and 1<=topic_index<=len(m["topics"]),"Invalid topic")
+    f=d/"sections"/f"{topic_index}.md"
+    require(f.is_file(),"Draft section first")
+    t=f.read_text(encoding="utf-8")
+    required={"source_support","syllabus_coverage","equations_examples","figures","exam_depth"}
+    require(isinstance(checks,dict) and set(checks)==required and all(type(v)==bool for v in checks.values()),"Review all quality checks")
+    require(isinstance(issues,list) and len(issues)<=30 and all(isinstance(x,str) and 0<len(x)<=500 for x in issues),"Invalid review findings")
+    require(isinstance(evidence,list) and 0<len(evidence)<=300 and all(isinstance(x,str) and REF.fullmatch(x) for x in evidence),"Supply reviewed source-page references")
+    cited={x.group(0) for x in REF.finditer(t)}
+    valid={f"[[source:{s['id']}:p{n}]]" for s in m["sources"] if s["role"]!="syllabus" for n in s["pages"]}
+    require(cited and cited<=set(evidence)<=valid,"Review every cited page using job sources")
+    passed=all(checks.values()) and not issues
+    review={"topic_index":topic_index,"revision":m["revision"],"section_sha256":digest(f),"evidence":evidence,"checks":checks,"issues":issues,"passed":passed}
+    m.setdefault("reviews",{})[str(topic_index)]=review
+    m.pop("packaged_revision",None)
+    write_json(d/"manifest.json",m)
+    return review
+
+
+def reviewed_topics(d,m):
+    return [i for i in range(1,len(m["topics"])+1)
+            if (d/"sections"/f"{i}.md").is_file()
+            and (r:=m.get("reviews",{}).get(str(i),{})).get("passed") is True
+            and r.get("revision")==m["revision"]
+            and r.get("section_sha256")==digest(d/"sections"/f"{i}.md")]
+
+def workflow(job_id):
+    d,m=job(job_id)
+    done=[i for i in range(1,len(m["topics"])+1) if (d/"sections"/f"{i}.md").is_file()]
+    reviewed=reviewed_topics(d,m)
+    result={"job_id":job_id,"revision":m["revision"],"drafted":done,"reviewed":reviewed,
+            "total_topics":len(m["topics"])}
+    for s in m["sources"]:
+        if s["scanned"]:
+            return result|{"next":"ocr","arguments":{"job_id":job_id,"source_id":s["id"],"page":s["scanned"][0]}}
+    for i,t in enumerate(m["topics"],1):
+        if i not in done:
+            candidates=search(job_id,t,limit=5)["matches"] if any(len(x)>1 for x in re.findall(r"\w+",t)) else []
+            return result|{"next":"draft","topic_index":i,"topic":t,"source_candidates":candidates}
+    v=validate(job_id,persist=False)
+    if not v["structural_pass"]:
+        return result|{"next":"revise","issues":v["issues"]}
+    for i,t in enumerate(m["topics"],1):
+        if i not in reviewed:
+            review=m.get("reviews",{}).get(str(i),{})
+            if review.get("revision")==m["revision"] and review.get("passed") is False:
+                return result|{"next":"revise","topic_index":i,"topic":t,"issues":review["issues"],"failed_checks":[k for k,v in review["checks"].items() if not v]}
+            return result|{"next":"semantic_review","topic_index":i,"topic":t}
+    if status(job_id)["package_ready"]:
+        return result|{"next":"deliver","artifact":str(d/"notes.zip"),"sha256":digest(d/"notes.zip")}
+    return result|{"next":"package"}
+
+
+def advance(job_id):
+    """Execute only a deterministic pending step; model work stays with the active agent."""
+    step=workflow(job_id)
+    if step["next"]=="ocr":
+        ocr(**step["arguments"])
+    elif step["next"]=="package":
+        package(job_id)
+    else:
+        return step
+    return workflow(job_id)
+
+def list_jobs():
+    jobs=[]
+    for d in sorted((ROOT/"jobs").iterdir(),key=lambda p:p.stat().st_mtime,reverse=True)[:100]:
+        if not ID.fullmatch(d.name) or d.is_symlink() or not (d/"manifest.json").is_file():continue
+        _,m=job(d.name)
+        jobs.append({"job_id":d.name,"title":m["title"],"revision":m["revision"],
+                     "total_topics":len(m["topics"]),"reviewed":reviewed_topics(d,m)})
+    return {"jobs":jobs}
+
+ACTIONS={"extract_office_figure":extract_office_figure,"advance":advance,"jobs":list_jobs,"workflow":workflow,"review_section":review_section,"resources":list_resources,"probe":inspect_resource,"prepare":prepare,"status":status,"read_page":read_page,"figures":figures,"preview":preview,"figure_preview":figure_preview,"crop":crop,"ocr":ocr,"write_section":write_section,"validate":validate,"package":package,"artifact":artifact,"prompt":get_prompt,"search":search,"read_section":read_section}
 if __name__=="__main__":
     os.umask(0o077)
     try:

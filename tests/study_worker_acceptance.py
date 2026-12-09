@@ -66,7 +66,20 @@ class StudyTest(unittest.TestCase):
         m.write_section(j,2,"# Packet forwarding\nForwarding uses the next hop. [[source:s02:p3]]")
         report=m.validate(j)
         self.assertTrue(report["structural_pass"],report)
+        self.assertEqual(m.workflow(j)["next"],"semantic_review")
+        with self.assertRaises(ValueError):m.package(j)
+        checks={k:True for k in ("source_support","syllabus_coverage","equations_examples","figures","exam_depth")}
+        with self.assertRaises(ValueError):m.review_section(j,1,["[[source:s02:p3]]"],checks,[])
+        m.review_section(j,1,["[[source:s02:p2]]"],{**checks,"exam_depth":False},["Expand explanation"])
+        self.assertEqual(m.workflow(j)["next"],"revise")
+        self.assertEqual(m.workflow(j)["topic_index"],1)
+        m.review_section(j,1,["[[source:s02:p2]]"],checks,[])
+        m.review_section(j,2,["[[source:s02:p3]]"],checks,[])
+        self.assertEqual(m.workflow(j)["next"],"package")
+        self.assertEqual(m.advance(j)["next"],"deliver")
         packaged=m.package(j)
+        self.assertEqual(m.workflow(j)["next"],"deliver")
+        self.assertIn(j,[x["job_id"] for x in m.list_jobs()["jobs"]])
         self.assertFalse(packaged["notion_import_verified"])
         blob=b"";offset=0
         while offset is not None:
@@ -83,6 +96,8 @@ class StudyTest(unittest.TestCase):
             self.assertLess(notes.index("# Routing tables"),notes.index("# Packet forwarding"))
         m.write_section(j,2,"An additional source-backed sentence. [[source:s03:p1]]",append=True)
         self.assertFalse(m.status(j)["package_ready"])
+        self.assertEqual(m.workflow(j)["next"],"semantic_review")
+        with self.assertRaises(ValueError):m.package(j)
         with self.assertRaises(ValueError):m.artifact(j)
     def test_bounds_and_gaps(self):
         j=self.make_job()
@@ -129,6 +144,29 @@ class StudyTest(unittest.TestCase):
         self.assertTrue(result["ocr"])
         self.assertIn("routing",m.read_page(j,"s04",1)["text"].lower())
         self.assertFalse(m.read_page(j,"s04",1)["needs_ocr"])
+
+    def test_office_original_images(self):
+        doc=pdf.open();page=doc.new_page(width=60,height=40)
+        page.insert_text((5,20),"Figure")
+        raw=page.get_pixmap().tobytes("png");doc.close()
+        ns="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        for kind,part,target,media in [("pptx","ppt/slides/slide1.xml","../media/image1.png","ppt/media/image1.png"),("docx","word/document.xml","media/image1.png","word/media/image1.png")]:
+            p=self.inbox/("faculty."+kind)
+            rel=str(Path(part).parent/"_rels"/(Path(part).name+".rels"))
+            with zipfile.ZipFile(p,"w") as z:
+                z.writestr(part,f'<root xmlns:r="{ns}"><image r:embed="rId1"/></root>')
+                z.writestr(rel,f'<Relationships><Relationship Id="rId1" Type="{ns}/image" Target="{target}"/><Relationship Id="bad" Type="{ns}/image" Target="https://example.com/x" TargetMode="External"/></Relationships>')
+                z.writestr(media,raw)
+            self.sources.append({"file":p.name,"role":"faculty"})
+        j=self.make_job()
+        for sid in ("s04","s05"):
+            candidates=m.figures(j,sid,1)["candidates"]
+            self.assertEqual(len(candidates),1)
+            result=m.extract_office_figure(j,sid,1,"rId1","Original figure")
+            d,_=m.job(j);self.assertEqual((d/result["path"]).read_bytes(),raw)
+            self.assertEqual(result["sha256"],hashlib.sha256(raw).hexdigest())
+            self.assertTrue(m.figure_preview(j,result["id"])["base64"])
+            with self.assertRaises(ValueError):m.extract_office_figure(j,sid,1,"bad","Invalid")
 
     def test_office_text(self):
         with zipfile.ZipFile(self.inbox/"faculty.pptx","w") as z:

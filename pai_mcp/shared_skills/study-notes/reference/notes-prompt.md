@@ -9,3 +9,6 @@ Use one H1 for each exact syllabus topic, in syllabus order. Do not make an extr
 
 ## Final review
 Check exact syllabus coverage and heading order, source support, original equations, numerical steps, meaningful examples, diagrams and labels, formatting, and redundancy. Make notes suitable to study, understand, remember and write in an exam. Return Markdown and images packaged with relative paths. Do not include paper/QB analysis, timestamps or workflow chatter inside notes.
+
+## Additional recovered methodology (not verbatim)
+Preserve definitions, mechanisms, conceptual anchors, and exam-answer-ready depth. Under each relevant syllabus topic, integrate all supported worked numerical examples: given data, required result, applicable formula or algorithm, substitutions, intermediate steps, and final answer. Use Notion-compatible LaTeX and relative image paths. Explain original diagrams and graphs without inventing labels or figures. Keep explanations balanced and deduplicate repeated material without dropping unique details. Preserve source disagreements. If the owner explicitly specifies another supplied primary source for a module (for example faculty slides), follow that source priority while keeping the syllabus authoritative for scope. The older question-bank instructions do not apply to the current no-QB workflow.

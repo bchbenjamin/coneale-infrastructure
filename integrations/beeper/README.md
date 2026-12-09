@@ -26,6 +26,8 @@ When Beeper provides a supported way to create a durable credential for this hea
 
 The upstream bearer is provided to the Oracle MCP service through its protected local environment (`PAI_BEEPER_MCP_TOKEN`); it is never committed, returned by MCP, or copied from Coneale Tasks. Existing access tokens are not assumed valid until an authenticated MCP call succeeds.
 
+Credential provisioning must also verify provenance: the cached `hermes_issuer` must match Oracle Beeper's exact loopback issuer at `http://127.0.0.1:23374`. A token issued by the retired Pi-local Beeper endpoint is not valid for Oracle, even when its local expiry is in the future. The provisioning helper refuses issuer mismatches; the rollback-capable Oracle installer removes that exact mismatched cached token from the MCP environment only after backing it up, while preserving every unrelated or separately issued credential. Do not reuse that cached token for another server.
+
 ## Verification
 
 1. Check the controller tunnel and Beeper readiness without exposing credentials.

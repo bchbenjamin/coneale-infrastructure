@@ -29,6 +29,17 @@ def test_owner_controls_release_copies_oauth_introspection_source_and_backs_it_u
     assert "timeout=5.0" in source.read_text()
 
 
+def test_owner_controls_backs_up_and_removes_only_wrong_issuer_beeper_credential():
+    installer = (ROOT / "deployment/oracle/update-owner-controls.sh").read_text()
+    helper = (ROOT / "deployment/clients/beeper_credential.py").read_text()
+    assert 'paths+=("$maintenanceenv" "$mcpenv"' in installer
+    assert "remove_mismatched_oracle_cache" in installer
+    assert "/home/opc/.hermes-pi/mcp-tokens/beeper.json" in installer
+    assert "127.0.0.1" in helper and "23374" in helper
+    assert "remove_matching_env_value" in helper
+    assert "Beeper Server" not in helper
+
+
 def test_owner_controls_release_retries_same_bot_relay_and_reports_sanitized_diagnostics():
     installer = (ROOT / "deployment/oracle/update-owner-controls.sh").read_text()
     auth_sources = (ROOT / "deployment/gcp/hermes_auth/src/server.js").read_text()

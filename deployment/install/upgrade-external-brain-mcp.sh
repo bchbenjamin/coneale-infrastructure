@@ -103,11 +103,13 @@ else
 ENV_STAGE="/run/personal-ai-mcp.env.${STAMP}"
 ENV_NEXT="/etc/personal-ai/.mcp.env.new-${STAMP}"
 trap 'rm -f "$ENV_STAGE" "$ENV_NEXT"' EXIT
-python3 - "$OWNER_HOME" "$MCP_ENV" "$ENV_STAGE" <<'PY'
-import datetime, json, os, re, sys
+python3 - "$OWNER_HOME" "$MCP_ENV" "$ENV_STAGE" "$REPO" <<'PY'
+import json, os, re, sys
 from pathlib import Path
+sys.path.insert(0, sys.argv[4])
+from deployment.clients.beeper_credential import cached_token_status, remove_matching_env_value
 
-home, target, staging = map(Path, sys.argv[1:])
+home, target, staging = map(Path, sys.argv[1:4])
 env_file = home / ".hermes-pi/.env"
 values = {}
 for raw in env_file.read_text().splitlines():
@@ -120,6 +122,7 @@ for raw in env_file.read_text().splitlines():
         values[key.strip()] = value.strip().strip("\"'")
 
 updates = {}
+mismatched_beeper_token = None
 box = values.get("MCP_BOX_API_KEY", "")
 if box:
     updates["PAI_BOX_MCP_TOKEN"] = box
@@ -130,27 +133,25 @@ if hermes_key:
 beeper_file = home / ".hermes-pi/mcp-tokens/beeper.json"
 if beeper_file.is_file():
     data = json.loads(beeper_file.read_text())
-    token = data.get("access_token", "")
-    expiry = data.get("expires_at")
-    valid = bool(token)
-    if isinstance(expiry, (int, float)):
-        valid = valid and expiry > datetime.datetime.now().timestamp()
-    elif isinstance(expiry, str):
-        try:
-            parsed = datetime.datetime.fromisoformat(expiry.replace("Z", "+00:00"))
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=datetime.timezone.utc)
-            valid = valid and parsed.timestamp() > datetime.datetime.now().timestamp()
-        except ValueError:
-            valid = False
-    if valid:
+    token, status = cached_token_status(data, __import__("time").time())
+    if status == "valid":
         updates["PAI_BEEPER_MCP_TOKEN"] = token
+    elif status == "issuer_mismatch":
+        # This cache was issued by a different Beeper Server. Remove it from the
+        # Oracle MCP environment only if the exact same value is still installed;
+        # preserve the original cache and the protected pre-upgrade env backup.
+        mismatched_beeper_token = token
 
 for key, value in updates.items():
     if not re.fullmatch(r"[A-Za-z0-9._~+/=-]+", value):
         raise SystemExit(f"Existing {key} credential has unsupported characters; refusing to rewrite env file.")
 
 lines = target.read_text().splitlines()
+environment = "\n".join(lines) + ("\n" if lines else "")
+if mismatched_beeper_token:
+    environment = remove_matching_env_value(environment, "PAI_BEEPER_MCP_TOKEN", mismatched_beeper_token)
+    lines = environment.splitlines()
+    print("Removed the exact wrong-issuer Beeper bearer from Oracle MCP configuration; original credential remains in the protected backup.")
 for key, value in updates.items():
     replacement = f"{key}={value}"
     found = False

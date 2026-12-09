@@ -55,6 +55,7 @@ api=/opt/personal-ai
 auth=/opt/hermes-auth
 authenv=/etc/hermes-auth/hermes-auth.env
 apienv=/etc/personal-ai/api.env
+mcpenv=/etc/personal-ai/mcp.env
 maintenanceenv=/etc/personal-ai/maintenance-executor.env
 approvalfile=/etc/hermes-auth/approval-api-token
 botfile=/etc/hermes-auth/approval-telegram-token
@@ -199,7 +200,7 @@ systemctl is-enabled --quiet coneale-maintenance-executor.service && executor_wa
 backup=$(mktemp -d /var/backups/hermes-owner-controls.XXXXXX)
 chmod 700 "$backup"
 paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
-paths+=("$maintenanceenv" /etc/hermes-auth/mcp-registry-key /etc/hermes-auth/mcp-registry-broker-token /etc/personal-ai/mcp-registry-broker-token)
+paths+=("$maintenanceenv" "$mcpenv" /etc/hermes-auth/mcp-registry-key /etc/hermes-auth/mcp-registry-broker-token /etc/personal-ai/mcp-registry-broker-token)
 paths+=(/usr/local/libexec/coneale-sync-owner-soul.py /etc/systemd/system/coneale-owner-soul-sync.service /etc/systemd/system/coneale-owner-soul-sync.path /etc/systemd/system/personal-ai-mcp.service /var/lib/pai-mcp/owner/SOUL.md)
 for f in "${native_profile_files[@]}"; do paths+=("/home/opc/$f"); done
 owner_soul_path_was_enabled=0
@@ -431,6 +432,31 @@ for f in "${api_files[@]}"; do
  install -d -o root -g root -m 0755 "$(dirname "$api/$f")"
  install -o root -g root -m 0644 "$stage/$f" "$api/$f"
 done
+# A Pi-local Beeper grant must never be mistaken for an Oracle Beeper grant.
+# Remove it only when its exact cached bearer is still in the protected MCP
+# environment; unrelated or separately issued credentials remain untouched.
+python3 - "$mcpenv" /home/opc/.hermes-pi/mcp-tokens/beeper.json "$stage" <<'PY_BEEPER_PROVENANCE'
+import json,os,pathlib,sys,tempfile
+sys.path.insert(0,sys.argv[3])
+from deployment.clients.beeper_credential import remove_mismatched_oracle_cache
+env=pathlib.Path(sys.argv[1]);cache=pathlib.Path(sys.argv[2])
+if not env.is_file() or env.is_symlink() or not cache.is_file() or cache.is_symlink():
+    raise SystemExit('Expected protected MCP environment and Hermes Beeper credential cache')
+before=env.read_text();data=json.loads(cache.read_text())
+after,removed=remove_mismatched_oracle_cache(before,data)
+if removed:
+    st=env.stat();fd,tmp=tempfile.mkstemp(prefix='.mcp-env-',dir=env.parent)
+    try:
+        os.fchown(fd,st.st_uid,st.st_gid);os.fchmod(fd,st.st_mode&0o777)
+        with os.fdopen(fd,'w') as output:
+            output.write(after);output.flush();os.fsync(output.fileno())
+        os.replace(tmp,env)
+    finally:
+        if os.path.exists(tmp):os.unlink(tmp)
+    print('Removed only the exact mismatched-issuer Beeper bearer from Oracle MCP configuration.')
+else:
+    print('No matching wrong-issuer Beeper bearer was present in Oracle MCP configuration.')
+PY_BEEPER_PROVENANCE
 install -d -o root -g root -m 0755 /usr/local/libexec
 install -o root -g root -m 0750 "$stage/deployment/oracle/sync-owner-soul.py" /usr/local/libexec/coneale-sync-owner-soul.py
 install -d -o root -g root -m 0755 /etc/systemd/system

@@ -9,7 +9,13 @@ from pathlib import Path
 import re
 import shlex
 import stat
+import sys
 import tempfile
+# This file is also documented as a directly invoked administrative script.
+# Python otherwise places deployment/clients, rather than the checkout root,
+# on sys.path and cannot resolve the shared credential-validation helper.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from deployment.clients.beeper_credential import cached_token_status
 
 KEYS = {"box": ("MCP_BOX_API_KEY", "PAI_BOX_MCP_TOKEN"),
         "history": ("API_SERVER_KEY", "PAI_HERMES_API_KEY"),
@@ -38,15 +44,9 @@ def read_token(home: Path, kind: str, now: float) -> str:
         token = dotenv_value((home / ".hermes-pi/.env").read_text(), source)
     else:
         data = json.loads((home / ".hermes-pi/mcp-tokens/beeper.json").read_text())
-        token = data.get("access_token", "")
-        expires = data.get("expires_at")
-        if isinstance(expires, str):
-            d = datetime.datetime.fromisoformat(expires.replace("Z", "+00:00"))
-            if d.tzinfo is None:
-                d = d.replace(tzinfo=datetime.timezone.utc)
-            expires = d.timestamp()
-        if not isinstance(expires, (int, float)) or isinstance(expires, bool) or expires <= now + 60:
-            raise ValueError("Beeper token expiry missing or token expired; issue a supported dedicated credential")
+        token, status = cached_token_status(data, now)
+        if status != "valid":
+            raise ValueError("Beeper credential is not a current Oracle-issued token; use a separately authorized Oracle grant")
     if not isinstance(token, str) or not SAFE.fullmatch(token):
         raise ValueError("Credential absent or unsupported")
     return token

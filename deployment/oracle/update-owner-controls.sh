@@ -67,6 +67,7 @@ cmp -s "$stage/deployment/gcp/hermes_auth/package-lock.json" "$auth/package-lock
   echo 'OAuth dependency lockfile differs. Stop and review the release dependency changes.' >&2; exit 1;
 }
 api_files=(
+ deployment/oracle/native-mcp-admin.py
  control-plane/config.py
  control-plane/approval_policy.py
  control-plane/authorization/scopes.py
@@ -130,7 +131,7 @@ done
 for f in deployment/oracle/sync-owner-soul.py deployment/oracle/coneale-owner-soul-sync.service deployment/oracle/coneale-owner-soul-sync.path deployment/systemd/personal-ai-mcp.service; do
  [[ -f "$stage/$f" && ! -L "$stage/$f" ]] || { echo "Reviewed release is missing required owner-profile component: $f" >&2; exit 1; }
 done
-auth_files=(approval-bridge.js same-bot-relay.js same-bot-startup.js interaction-ui.js policy.js mcp-upstream.js mcp-registry.js server.js)
+auth_files=(approval-bridge.js same-bot-relay.js same-bot-startup.js interaction-ui.js policy.js mcp-upstream.js mcp-registry.js native-mcp-admin.js server.js)
 for f in "${api_files[@]}"; do [[ -f "$stage/$f" && ! -L "$stage/$f" ]]; done
 for f in "${auth_files[@]}"; do
  [[ -f "$stage/deployment/gcp/hermes_auth/src/$f" && ! -L "$stage/deployment/gcp/hermes_auth/src/$f" ]]

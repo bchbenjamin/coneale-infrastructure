@@ -1,0 +1,27 @@
+[Unit]
+Description=Coneale private native MCP connector management
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=opc
+Group=hermes-auth
+WorkingDirectory=/home/opc/.hermes/hermes-agent
+Environment=HERMES_HOME=/home/opc/.hermes-pi
+Environment=PYTHONPATH=/home/opc/.hermes/hermes-agent
+ExecStart=/home/opc/.hermes/hermes-agent/.venv/bin/python /opt/personal-ai/deployment/oracle/native-mcp-admin.py
+RuntimeDirectory=coneale-native-mcp
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/opc/.hermes-pi
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=240M
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

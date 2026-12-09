@@ -43,3 +43,37 @@ or support upstream OAuth/write tools. Clients with cached tool lists can
 use query_context and read_context_document for owner-soul and shared-skill IDs.
 Automated control-plane updates preserve ProtectHome; native profile
 installation is a separate owner-user operation.
+
+### Direct native MCP administration (staged, not deployed)
+
+The separate Native Hermes panel creates managed remote HTTPS connectors in
+the native profile. The existing shared registry is unchanged and stays
+read-only. Native entries start disabled with an empty exact-name allowlist.
+Choose anonymous, bearer, or provider OAuth; authorization uses Hermes' own
+OAuth worker and callback-state handling, not Coneale OAuth as a substitute.
+Discover tools, select read-only and write-capable tools separately, confirm
+write access, then enable. The native configuration uses untrusted trust mode
+and disables sampling, elicitation, resources, prompts and event subscriptions.
+Hermes' existing approval policy applies to write-capable calls. Provider
+annotations are not guarantees of safety; only connect trusted providers.
+
+The local bridge listens on a filesystem-protected Unix socket, not a public
+port. Only the existing owner-authenticated form can submit management actions.
+The callback is the exact managed-name route, with native flow-state validation.
+The bridge cannot manage arbitrary existing MCP entries, shell commands,
+local servers or other profiles. Changes take effect in subsequent native
+sessions; disabling/removal does not cancel already running calls.
+
+Deployment is a separate decision. The reviewed control-plane installer copies
+the JS/Python sources. The owner must separately review/install the included
+coneale-native-mcp-admin.service on Oracle and publish the reviewed admin
+Cloudflare Worker callback route. No need to expose the upstream Hermes
+dashboard or relax the maintenance executor sandbox. Verify installed native
+runtime imports, profile path, socket owner/group/mode, approval policy and
+authenticated browser flow before enabling a real connector. Stop and review
+if the native runtime is incompatible. Removal clears local connector auth;
+provider-side grant revocation is separate. OAuth providers requiring manually
+registered clients or unsupported consent flows may require provider-specific
+setup. Native runtime egress follows Hermes' own transport policy, not the
+shared registry's DNS-pinned broker; public endpoint DNS validation is an
+enrollment/probe check, not a persistent network isolation guarantee.

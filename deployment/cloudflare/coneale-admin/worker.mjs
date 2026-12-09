@@ -12,6 +12,15 @@ function error(status){return new Response('Request unavailable',{status,headers
 export async function handle(request,upstreamFetch=fetch){
   const url=new URL(request.url);
   if(url.origin!==ORIGIN)return error(404);
+  if(/^\/pi\/auth\/connections\/callback\/coneale-admin-[a-z][a-z0-9-]{1,31}$/.test(url.pathname)){
+    if(request.method!=='GET'||url.search.length>8192)return error(400);
+    const params=url.searchParams;
+    const keys=[...params.keys()];
+    if(new Set(keys).size!==keys.length||keys.some(k=>!['code','state','error','iss','error_description','error_uri'].includes(k))||!params.get('state')||!!params.get('code')===!!params.get('error'))return error(400);
+    const result=await upstreamFetch(UPSTREAM+url.pathname+url.search,{method:'GET',redirect:'manual',headers:{'accept':'text/plain'}});
+    if(result.status!==200)return error(400);
+    return new Response('Authorization received. Return to Coneale to review the connection.',{headers:{'content-type':'text/plain;charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','x-frame-options':'DENY'}});
+  }
   if(url.search){
     const tracking=new Set(['utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id']);
     if(request.method!=='GET'||(url.pathname!=='/'&&!GET.has(url.pathname))||![...url.searchParams.keys()].every(key=>tracking.has(key)))return error(404);

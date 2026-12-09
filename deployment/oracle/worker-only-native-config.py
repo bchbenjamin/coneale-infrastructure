@@ -33,6 +33,9 @@ def worker_config(config: dict) -> dict:
         raise ValueError("Invalid native configuration")
     for name in set(platforms) | set(PLATFORMS):
         platforms[name] = list(SAFE) + (list(TELEGRAM_EXTRA) if name == "telegram" else [])
+    for key, row in servers.items():
+        if key.startswith("coneale-admin-") and isinstance(row, dict) and row.get("coneale_managed") is True and row.get("enabled") is True:
+            platforms["telegram"].append(key)
     previous = agent.get("disabled_toolsets", [])
     if not isinstance(previous, list) or any(not isinstance(x,str) for x in previous):
         raise ValueError("Review existing disabled_toolsets before changing")

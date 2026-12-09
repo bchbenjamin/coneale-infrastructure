@@ -22,3 +22,17 @@ test('admin ingress rewrites only expected Oracle or canonical OAuth redirects',
  const hostile=await handle(new Request(origin+'/pi/auth/connections'),async()=>new Response(null,{status:302,headers:{location:'https://attacker.example/pi/auth/sessions'}}));
  assert.equal(hostile.status,502);
 });
+
+test('OAuth callback is narrow and sends no browser credentials',async()=>{
+ const p='/pi/auth/connections/callback/coneale-admin-demo';
+ const fake=async(url,opt)=>{
+   assert.equal(url,'https://coneale-origin.bchbenjamin.in'+p+'?code=fixture&state=nonce');
+   assert.equal(opt.headers.cookie,undefined);
+   return new Response('ok');
+ };
+ const r=await handle(new Request(origin+p+'?code=fixture&state=nonce',{headers:{cookie:'private=1'}}),fake);
+ assert.equal(r.status,200);
+ for(const q of ['?code=x','?code=x&state=y&state=z','?code=x&state=y&error=bad','?code=x&state=y&url=https://evil.example']){
+  assert.equal((await handle(new Request(origin+p+q),()=>{throw Error('unexpected')})).status,400);
+ }
+});

@@ -7,6 +7,23 @@ def test_requires_existing_context_scope():
         m._custom_registry_request({"client_id":"fixture","scopes":[]},"list")
     assert m.list_custom_integrations({"client_id":"fixture","scopes":[]})==[]
 
+def test_registry_discovery_is_safe_when_broker_is_not_configured(monkeypatch, tmp_path):
+    # Exercise the authorized discovery path even when the optional broker has
+    # not been provisioned. This caught a missing Path import in production.
+    monkeypatch.setattr(m, "Path", lambda _path: tmp_path / "missing-token")
+    identity={"client_id":"fixture","scopes":["context:read"]}
+    assert m.list_custom_integrations(identity)==[]
+
+def test_mcp_integration_discovery_works_without_optional_broker(monkeypatch, tmp_path):
+    from pai_mcp import server
+
+    monkeypatch.setattr(m, "Path", lambda _path: tmp_path / "missing-token")
+    monkeypatch.setattr(server, "client_capabilities", lambda: {
+        "client_id":"fixture", "scopes":["context:read", "beeper:read"]
+    })
+    result=server.list_integrations()
+    assert any(row["name"] == "beeper" for row in result["integrations"])
+
 def test_custom_invocation_bound_to_authenticated_identity(monkeypatch):
     seen=[]
     def fake(identity,action,payload):

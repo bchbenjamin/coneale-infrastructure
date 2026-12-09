@@ -311,7 +311,11 @@ def execute(task: dict[str, Any]) -> None:
         if not health or "ok" not in health.lower():
             raise RuntimeError("Personal AI API post-deployment health probe failed")
         verification = f"Release {release} installed; API health passed; rollback backup created by installer."
-        if not get_store().finish_task(task_id, {"returncode": 0, "verification": verification}):
+        outcome = {"returncode": 0, "verification": verification}
+        if "CONEALE_NATIVE_PROFILE status=owner_install_required" in result.stdout.splitlines():
+            outcome["native_profile_status"] = "owner_install_required"
+            outcome["verification"] += " Native profile requires separate owner installation."
+        if not get_store().finish_task(task_id, outcome):
             raise RuntimeError("Could not record deployment completion")
         audit(task, "maintenance_executor_completed", "completed", {
             "release": release, "source_archive_sha256": archive_sha256,

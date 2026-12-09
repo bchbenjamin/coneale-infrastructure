@@ -28,7 +28,10 @@ def test_owner_maintenance_requires_telegram_bridge_and_runs_exact_approved_rele
         approval_client=store.issue_token("owner-approval-bridge-test","admin","owner",{"tasks:approve"})
         approval={"Authorization":"Bearer "+approval_client}
         assert c.get("/v1/tasks/owner-overview",headers=hdr).status_code==403
+        store.issue_token("native-hermes-test","hermes","owner",{"context:read"})
+        store.issue_token("native-no-context","hermes","owner",{"nodes:read"})
         overview=c.get("/v1/tasks/owner-overview",headers=approval).json()
+        assert overview["native_connector_clients"]==[{"client_id":"native-hermes-test","client_type":"hermes"}]
         assert overview["pending"]==1
         assert overview["operations"][0]["task_id"]==tid
         assert "payload" not in overview["operations"][0]

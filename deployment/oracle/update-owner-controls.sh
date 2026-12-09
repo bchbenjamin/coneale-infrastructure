@@ -207,7 +207,9 @@ chmod 700 "$backup"
 paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
 paths+=("$maintenanceenv" "$mcpenv" /etc/hermes-auth/mcp-registry-key /etc/hermes-auth/mcp-registry-broker-token /etc/personal-ai/mcp-registry-broker-token)
 paths+=(/usr/local/libexec/coneale-sync-owner-soul.py /etc/systemd/system/coneale-owner-soul-sync.service /etc/systemd/system/coneale-owner-soul-sync.path /etc/systemd/system/personal-ai-mcp.service /var/lib/pai-mcp/owner/SOUL.md)
-for f in "${native_profile_files[@]}"; do paths+=("/home/opc/$f"); done
+if [[ -z "$approved_task_id" ]]; then
+  for f in "${native_profile_files[@]}"; do paths+=("/home/opc/$f"); done
+fi
 owner_soul_path_was_enabled=0
 systemctl is-enabled --quiet coneale-owner-soul-sync.path && owner_soul_path_was_enabled=1 || true
 native_gateway_was_active=0
@@ -585,6 +587,9 @@ PY_HEALTH
 fi
 if [[ -n "$approved_task_id" ]]; then schedule_executor_refresh; fi
 echo 'Existing Hermes Telegram polling transport and single-click owner approvals installed.'
+if [[ -n "$approved_task_id" ]]; then
+  echo "CONEALE_NATIVE_PROFILE status=owner_install_required"
+else
 phase=native-async-continuation
 native_profile_attempted=1
 runuser -u opc -- env HOME=/home/opc XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /usr/bin/python3 "$stage/deployment/oracle/install-native-worker-profile.py" --apply
@@ -593,5 +598,6 @@ if [[ "$native_gateway_was_active" == 1 ]]; then
  echo 'Native Telegram async task continuation installed, verified and restarted with bounded auto-resume and suppressed reasoning.'
 else
  echo 'Native Telegram continuation profile installed and verified; the pre-existing stopped gateway was not started, preserving Telegram polling ownership.'
+fi
 fi
 trap - ERR INT TERM

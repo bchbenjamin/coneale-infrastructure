@@ -32,3 +32,14 @@ Do not change relay-gcp or ai subdomains. Validate unauthenticated root redirect
 session login, CSRF, secure cookies, authenticated discovery and call with a
 non-sensitive public fixture. Owner must perform login if requested. Do not
 claim full deployment before actual browser/domain checks.
+
+### Native Hermes destination
+The connection form offers native Hermes identities with an active local
+credential carrying context:read. Select the intended native identity;
+the registry remains bound to that exact client and reviewed read-only tools.
+Native Hermes discovers saved connectors through list_integrations and
+uses read_integration. This does not install an arbitrary native MCP process
+or support upstream OAuth/write tools. Clients with cached tool lists can
+use query_context and read_context_document for owner-soul and shared-skill IDs.
+Automated control-plane updates preserve ProtectHome; native profile
+installation is a separate owner-user operation.

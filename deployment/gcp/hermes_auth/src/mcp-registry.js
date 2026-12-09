@@ -108,3 +108,15 @@ export function broker(registry,token){
     finally{active--;}
   });
 }
+
+export function resolveDestination(form,clients){
+ const target=String(form.destination||'external');
+ if(target==='external'){
+   const id=String(form.client||'').trim();
+   if(!clientPattern.test(id))throw Error('Invalid external client');
+   return id;
+ }
+ const id=target.startsWith('native:')?target.slice(7):'';
+ if(!clientPattern.test(id)||!clients.some(c=>c.client_id===id&&c.client_type==='hermes'))throw Error('Native client unavailable');
+ return id;
+}

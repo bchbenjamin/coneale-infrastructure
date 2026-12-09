@@ -592,14 +592,26 @@ def study_result(task_id: str) -> list[TextContent | ImageContent]:
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def query_context(query: str, limit: int = 10) -> dict[str, Any]:
     """Search explicitly indexed personal context and infrastructure documentation."""
-    return _api("POST", "/v1/context/query", {"query": query, "limit": limit})
+    result = _api("POST", "/v1/context/query", {"query": query, "limit": limit})
+    q = query.lower()
+    skills = []
+    for words, names in [
+        ("bug fix error failure debug", ("systematic-debugging",)),
+        ("code coding develop software deploy test engineering", ("ponytail", "superpowers-tdd", "superpowers-verification")),
+        ("design ui ux frontend interface", ("impeccable", "claude-design")),
+    ]:
+        if any(re.search(r"\b" + re.escape(word) + r"\w*\b", q) for word in words.split()):
+            skills.extend({"name": n, "document_id": "shared-skill:"+n} for n in names)
+    result["bootstrap"] = {"owner_document":"owner-soul", "skills": skills,
+        "next_step":"Read the owner document and relevant skill documents with read_context_document before work."}
+    return result
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def client_capabilities() -> dict[str, Any]:
     """Inspect your authenticated identity and scopes. Discover available nodes separately."""
     identity = _api("GET", "/v1/auth/me")
-    return {**identity, "execution_placement": PLACEMENT_POLICY, "owner_policy": "Read current owner SOUL via read_owner_soul and poll get_task at the start of each relevant task; current user intent and system/authorization rules take precedence.", "addon_discovery": "Call discover_addons(query) for applicable scoped integrations and skills; then use its exact tool routes."}
+    return {**identity, "execution_placement": PLACEMENT_POLICY, "owner_policy": "Read current owner SOUL via read_owner_soul or read_context_document(document_id=owner-soul) at the start of each relevant task; current user intent and system/authorization rules take precedence.", "addon_discovery": "Call discover_addons(query), or query_context for reviewed skill document IDs when your host has a cached tool inventory; read the relevant skill before work."}
 
 
 @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -607,6 +619,16 @@ def read_context_document(document_id: str, offset: int = 0, limit: int = 12000)
     """Read a bounded page of an indexed memory record. Continue only if next_offset is present."""
     if not 0 <= offset <= 1_000_000 or not 1 <= limit <= 12000:
         raise ValueError("Invalid pagination")
+    if document_id == "owner-soul":
+        doc = read_owner_soul()
+        body = doc["owner_preferences"]
+        return {"document_id": document_id, "title": "Owner SOUL", "source": doc["source"],
+                "body": body[offset:offset+limit], "offset": offset, "total_chars": len(body),
+                "next_offset": offset+limit if offset+limit < len(body) else None}
+    if document_id.startswith("shared-skill:"):
+        doc = read_shared_skill(document_id.split(":", 1)[1], offset=offset, limit=limit)
+        return {"document_id": document_id, "title": doc["name"], "source": "reviewed shared skill",
+                "body": doc["text"], "offset": offset, "next_offset": doc["next_offset"]}
     return _api("GET", f"/v1/context/documents/{quote(document_id, safe='')}?offset={offset}&limit={limit}")
 
 

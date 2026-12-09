@@ -265,7 +265,16 @@ def get_owner_overview(client: dict = Depends(require_scope("tasks:approve"))):
                FROM tasks WHERE status='failed' OR operation='owner_maintenance'
                ORDER BY updated_at DESC,task_id LIMIT 12"""
         ).fetchall()
-    return {"workers": workers, "pending": pending, "operations": [dict(row) for row in operations]}
+        candidates = db.execute(
+            """SELECT c.client_id,c.client_type,t.scopes_json FROM clients c
+            JOIN tokens t ON t.client_id=c.client_id
+            WHERE c.client_type='hermes' AND c.revoked=0 AND t.revoked=0
+            AND (t.expires_at IS NULL OR t.expires_at>?) ORDER BY c.client_id""",
+            (datetime.now(timezone.utc).isoformat(),),
+        ).fetchall()
+    native = {r["client_id"]:{"client_id":r["client_id"],"client_type":r["client_type"]}
+              for r in candidates if "context:read" in json.loads(r["scopes_json"])}
+    return {"workers": workers, "pending": pending, "operations": [dict(row) for row in operations], "native_connector_clients": list(native.values())}
 
 
 @router.get("/tasks/{task_id}")

@@ -78,8 +78,9 @@ def test_runtime_profile_check_identifies_failed_policy_without_dumping_profile(
     assert "auto_resume_enabled" in m.RUNTIME_PROFILE_CHECK
     assert "interim_messages_suppressed" in m.RUNTIME_PROFILE_CHECK
 
-def test_owner_release_always_installs_profile_without_starting_stopped_gateway():
+def test_constrained_release_defers_profile_and_manual_install_preserves_stopped_gateway():
     installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()
+    assert 'if [[ -n "$approved_task_id" ]]; then\n  echo "CONEALE_NATIVE_PROFILE status=owner_install_required"\nelse' in installer
     install=installer.index('install-native-worker-profile.py" --apply')
     active_branch=installer.index('if [[ "$native_gateway_was_active" == 1 ]]; then',install)
     assert install < active_branch

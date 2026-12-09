@@ -63,3 +63,11 @@ test('private broker requires dedicated secret and validates identity',async()=>
  assert.equal((await post('/call','fixture-secret',{client_id:'oauth-fixture'})).status,400);
  }finally{await new Promise(r=>server.close(r));}
 });
+
+test('native destination validates actual identity',async()=>{
+ const {resolveDestination}=await import('../src/mcp-registry.js');
+ const rows=[{client_id:'hermes-agent',client_type:'hermes'}];
+ assert.equal(resolveDestination({destination:'native:hermes-agent'},rows),'hermes-agent');
+ assert.throws(()=>resolveDestination({destination:'native:unknown'},rows));
+ assert.throws(()=>resolveDestination({destination:'native:hermes-agent'},[]));
+});

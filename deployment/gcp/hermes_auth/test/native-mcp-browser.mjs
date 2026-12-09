@@ -1,5 +1,6 @@
 import {createRequire} from 'node:module';
 import assert from 'node:assert/strict';
+import {mkdir} from 'node:fs/promises';
 import {renderInteraction} from '../src/interaction-ui.js';
 import {renderNative,nativeForm} from '../src/native-mcp-admin.js';
 const require=createRequire(import.meta.url);
@@ -27,6 +28,8 @@ try{
   assert.deepEqual(nativeForm({...data,operation:'native-select'}),{operation:'select',name:'demo',reads:['search'],writes:['send'],write_ack:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.equal(await page.getByRole('link',{name:'Authorize with provider'}).getAttribute('href'),'https://example.com/authorize?state=fixture');
+  await mkdir('browser-evidence',{recursive:true});
+  await page.screenshot({path:'browser-evidence/native-mcp-'+width+'.png',fullPage:true});
   await page.close();
   console.log('Browser form and viewport verified:',width);
  }

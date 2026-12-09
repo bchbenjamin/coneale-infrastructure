@@ -36,3 +36,13 @@ test('OAuth callback is narrow and sends no browser credentials',async()=>{
   assert.equal((await handle(new Request(origin+p+q),()=>{throw Error('unexpected')})).status,400);
  }
 });
+
+test('provider authorization redirect is accepted only for the exact owner create action',async()=>{
+ const fake=async()=>new Response(null,{status:303,headers:{location:'https://provider.example/authorize?state=fixture','X-Coneale-Provider-Authorization':'1'}});
+ const post=op=>new Request(origin+'/pi/auth/connections',{method:'POST',headers:{origin,'content-type':'application/x-www-form-urlencoded'},body:'operation='+op});
+ const allowed=await handle(post('native-create'),fake);
+ assert.equal(allowed.status,303);assert.equal(allowed.headers.get('location'),'https://provider.example/authorize?state=fixture');
+ assert.equal((await handle(post('native-remove'),fake)).status,502);
+ assert.equal((await handle(post('native-create'),async()=>new Response(null,{status:303,headers:{location:'https://provider.example/authorize'}}))).status,502);
+ assert.equal((await handle(new Request(origin+'/pi/auth/connections'),fake)).status,502);
+});

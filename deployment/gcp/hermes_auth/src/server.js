@@ -1,6 +1,6 @@
 import Koa from 'koa';
 import { Registry, broker, resolveDestination } from './mcp-registry.js';
-import {nativeRequest,nativeForm,callbackRequest,renderNative} from './native-mcp-admin.js';
+import {nativeRequest,nativeForm,callbackRequest,renderNative,startNativeConnection} from './native-mcp-admin.js';
 import { ApprovalBridge, validTask, validIntent, taskDigest, approvalPath } from './approval-bridge.js';
 import { SameBotRelay } from './same-bot-relay.js';
 import { initializeSameBotRelay } from './same-bot-startup.js';
@@ -483,7 +483,7 @@ async function connectionsPage(ctx,notice='',preview=[],nativePreview=null,nativ
   const destinationField='<div class="field"><label for="destination">Connect to</label><select id="destination" name="destination">'+destinations+'<option value="external">External client (enter ID below)</option></select></div>';
   const fields=destinationField+'<div class="field"><label for="name">Connection name</label><input id="name" name="name" placeholder="example-service" maxlength="40" pattern="[a-z][a-z0-9-]{1,39}"></div><div class="field"><label for="url">HTTPS MCP endpoint</label><input id="url" name="url" type="url" required placeholder="https://service.example.com/mcp" maxlength="2048"></div><div class="field"><label for="token">Upstream bearer token (optional)</label><input id="token" type="password" name="token" autocomplete="off" maxlength="2048"></div><div class="field"><label for="client">External client ID (only for external clients)</label><input id="client" name="client" maxlength="160" placeholder="Copy from client_capabilities"></div><div class="field"><label for="tools">Approved read-only tool names</label><input id="tools" name="tools" maxlength="4000" placeholder="search, fetch"></div>';
   const results=preview.length?'<section class="panel"><h2>Discovered tools</h2>'+preview.map(t=>'<p><strong>'+escapeHtml(t.name)+'</strong> — '+(t.read_only?'Read-only hint':'Not eligible')+'<br>'+escapeHtml(t.description)+'</p><details><summary>Input schema</summary><pre>'+escapeHtml(JSON.stringify(t.inputSchema,null,2))+'</pre></details>').join('')+'<p>Review the upstream provider. Re-enter credentials and copy only trusted tool names to save.</p></section>':'';
-  ownerPage(ctx,{title:'Coneale administration',body:ownerNavigation+nativePanel+overview+'<section id="connections"><h2>MCP connections</h2><p>Connect remote MCP services to native Hermes or an external Coneale client. Only reviewed read-only tools are eligible. Read-only metadata is not proof of safety; trust the upstream before enabling.</p>'+(notice?'<p role="status">'+escapeHtml(notice)+'</p>':'')+results+'<section class="panel"><h2>Add connection</h2><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}">'+fields+'<div class="actions"><button class="secondary" name="operation" value="discover">Discover tools</button><button class="primary" name="operation" value="add">Save reviewed connection</button></div></form><p class="hint">Credentials are not displayed after submission. Shared registry remains read-only. Use Native Hermes connectors for upstream OAuth and managed write tools.</p></section>'+(rows||'<p>No custom connections configured.</p>')+'</section>'+skills});
+  ownerPage(ctx,{title:'Coneale administration',body:ownerNavigation+nativePanel+'<details class="native-advanced"><summary>Shared MCP for external clients</summary><section id="connections"><h2>MCP connections</h2><p>Connect remote MCP services to native Hermes or an external Coneale client. Only reviewed read-only tools are eligible. Read-only metadata is not proof of safety; trust the upstream before enabling.</p>'+(notice?'<p role="status">'+escapeHtml(notice)+'</p>':'')+results+'<section class="panel"><h2>Add connection</h2><form method="post" action="'+connectionsPath+'"><input type="hidden" name="csrf" value="{{CSRF}}">'+fields+'<div class="actions"><button class="secondary" name="operation" value="discover">Discover tools</button><button class="primary" name="operation" value="add">Save reviewed connection</button></div></form><p class="hint">Credentials are not displayed after submission. Shared registry remains read-only. Use Native Hermes connectors for upstream OAuth and managed write tools.</p></section>'+(rows||'<p>No custom connections configured.</p>')+'</section></details><details class="native-advanced"><summary>System overview</summary>'+overview+'</details><details class="native-advanced"><summary>Shared skills</summary>'+skills+'</details>'});
 }
 router.get('/auth/connections',ctx=>{
   if(ctx.query.view==='overview')return overviewPage(ctx);
@@ -508,6 +508,13 @@ router.post('/auth/connections',async ctx=>{
   if(String(form.operation||'').startsWith('native-')){
     try{
       const request=nativeForm(form);
+      if(request.operation==='create'){
+        const result=await startNativeConnection(request);
+        await audit(db,'owner_native_mcp_create',process.env.HERMES_OWNER_USER_ID,null,'success',requestId(ctx));
+        if(result.url){ctx.set('X-Coneale-Provider-Authorization','1');ctx.redirect(result.url);ctx.status=303;return;}
+        if(result.tools)return connectionsPage(ctx,'',[],{name:request.name,tools:result.tools});
+        return connectionsPage(ctx,'',[],null,'Connection registered. Authorization is starting; check the provider authorization section.');
+      }
       const result=await nativeRequest(request);
       await audit(db,'owner_native_mcp_'+request.operation,process.env.HERMES_OWNER_USER_ID,null,'success',requestId(ctx));
       if(request.operation==='discover')return connectionsPage(ctx,'',[],{name:request.name,tools:result.tools});

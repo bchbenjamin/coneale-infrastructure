@@ -1,4 +1,5 @@
 import { request } from 'node:http';
+import { createHash } from 'node:crypto';
 import { escapeHtml as e } from './interaction-ui.js';
 const path='/pi/auth/connections';
 const socketPath='/run/coneale-native-mcp/admin.sock';
@@ -24,12 +25,18 @@ export function nativeForm(form){
  const operation=String(form.operation||'').replace(/^native-/,'');
  if(!['create','discover','authorize','cancel','select','enable','disable','remove'].includes(operation))throw Error('Unknown operation');
  if(operation==='cancel')return {operation};
- const name=String(form.name||'');
+ let name=String(form.name||'').trim();
+ if(operation==='create'&&!name){
+  const url=new URL(String(form.url||''));
+  const host=url.hostname.toLowerCase().replace(/^www\./,'').split('.')[0].replace(/[^a-z0-9-]/g,'-').replace(/^-+|-+$/g,'');
+  const stem=/^[a-z]/.test(host)?host:'mcp-'+host;
+  name=stem.slice(0,20).replace(/-+$/,'')+'-'+createHash('sha256').update(url.href).digest('hex').slice(0,8);
+ }
  if(!slug.test(name))throw Error('Invalid name');
  const result={operation,name};
  if(operation==='create'){
   result.url=String(form.url||'');
-  result.auth=String(form.auth||'none');
+  result.auth=String(form.auth||'oauth');
   result.bearer=String(form.bearer||'');
  }
  if(operation==='select'){
@@ -42,6 +49,28 @@ export function nativeForm(form){
  return result;
 }
 
+export function providerAuthorizationUrl(flow){
+ if(flow?.status!=='authorization_required')return null;
+ try{const u=new URL(flow.authorization_url);
+  if(u.protocol!=='https:'||u.username||u.password||u.port||!u.hostname.includes('.')||u.hash||u.href.length>8192)return null;
+  return u.href;
+ }catch{return null;}
+}
+export async function startNativeConnection(request,send=nativeRequest,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ await send(request);
+ if(request.auth!=='oauth')return {tools:(await send({operation:'discover',name:request.name})).tools};
+ const started=await send({operation:'authorize',name:request.name});
+ let flow=started.flow;
+ for(let i=0;i<12;i++){
+  if(flow?.name!==request.name)break;
+  const url=providerAuthorizationUrl(flow);
+  if(url)return {url};
+  if(['completed','success','error','failed','cancelled'].includes(flow.status))break;
+  await pause(500);
+  flow=(await send({operation:'list'})).flow;
+ }
+ return {pending:true};
+}
 export function callbackRequest(name,params){
  if(!name.startsWith('coneale-admin-')||!slug.test(name.slice(14)))throw Error('Invalid callback');
  const result={operation:'callback',name:name.slice(14)};
@@ -57,13 +86,13 @@ const btn=(op,label,primary=false)=>'<button class="'+(primary?'primary':'second
 const input=(name,label,opts='')=>'<div class="field"><label for="native-'+name+'">'+e(label)+'</label><input id="native-'+name+'" name="'+name+'" '+opts+'></div>';
 
 export function renderNative(data,preview=null,notice=''){
- let html='<section id="native-connectors"><h2>Native Hermes connectors</h2><p>Direct remote MCP servers for your native Telegram agent. A connector stays disabled until you review and enable its tools. External clients do not inherit these grants.</p>';
+ let html='<section id="native-connectors"><h2>Native Hermes connectors</h2><p>Connect a service using its MCP URL. Sign in with the provider, then review the tools Hermes can use.</p>';
  if(notice)html+='<p role="status">'+e(notice)+'</p>';
  if(!data)return html+'<p role="alert">Native connector manager is not installed or unavailable. Shared connections remain independent.</p></section>';
  const flow=data.flow||{};
  if(flow.status&&flow.status!=='none'){
   let link='';
-  try{const url=new URL(flow.authorization_url);if(url.protocol==='https:'&&!url.username&&!url.password)link='<p><a rel="noreferrer noopener" href="'+e(url.href)+'" target="_blank">Authorize with provider</a></p>';}catch{}
+  try{const url=new URL(flow.authorization_url);if(url.protocol==='https:'&&!url.username&&!url.password)link='<p><a rel="noreferrer noopener" href="'+e(url.href)+'">Authorize with provider</a></p>';}catch{}
   html+='<section class="panel"><h2>Provider authorization</h2><p>'+e(flow.name)+' · '+e(flow.status)+'</p>'+link+'<p><a href="'+path+'#native-connectors">Check authorization status</a></p>'+form('',btn('cancel','Cancel authorization'))+'</section>';
  }
 
@@ -77,6 +106,6 @@ export function renderNative(data,preview=null,notice=''){
   html+='<section class="panel"><h2>Review tools · '+e(preview.name)+'</h2>'+form(preview.name,'<ul class="permissions">'+rows+'</ul><label class="permission-check"><input type="checkbox" name="write_ack" value="yes"><span>Allow selected write-capable tools subject to native approval policy.</span></label>'+btn('select','Save tool selection',true))+'</section>';
  }
 
- html+='<section class="panel"><h2>Add native connection</h2>'+form('',input('name','Connection name','required pattern="[a-z][a-z0-9-]{1,31}" maxlength="32" placeholder="my-service"')+input('url','Public HTTPS MCP endpoint','required type="url" maxlength="2048" placeholder="https://example.com/mcp"')+'<div class="field"><label for="native-auth">Authentication</label><select id="native-auth" name="auth"><option value="none">None</option><option value="oauth">OAuth (provider consent)</option><option value="header">Bearer credential</option></select></div>'+input('bearer','Bearer credential (only if selected)','type="password" autocomplete="off" maxlength="2048"')+'<p class="hint">Only connect providers you trust. Tool annotations are provider-supplied. Disable before editing or removing. Provider-side revocation is separate.</p>'+btn('create','Register disabled connector',true))+'</section></section>';
+ html+='<section class="native-add"><h2>Add a connection</h2><p>Paste the MCP server URL. OAuth opens the provider’s sign-in page; no password or token needs to be pasted here.</p>'+form('',input('url','MCP server URL','required type="url" maxlength="2048" placeholder="https://service.example.com/mcp"')+'<details class="native-advanced"><summary>Advanced options · manual credentials</summary>'+input('name','Connection name (optional)','pattern="[a-z][a-z0-9-]{1,31}" maxlength="32" placeholder="Generated from server URL"')+'<div class="field"><label for="native-auth">Authentication</label><select id="native-auth" name="auth"><option value="oauth" selected>OAuth — sign in with provider</option><option value="none">No authentication</option><option value="header">Manual bearer token</option></select></div>'+input('bearer','Bearer credential (only for manual authentication)','type="password" autocomplete="off" maxlength="2048"')+'</details>'+btn('create','Connect',true))+'<p class="hint">The connection stays disabled until you review and enable its tools. Only connect services you trust.</p></section></section>';
  return html;
 }

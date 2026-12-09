@@ -19,7 +19,7 @@ export async function handle(request,upstreamFetch=fetch){
     if(new Set(keys).size!==keys.length||keys.some(k=>!['code','state','error','iss','error_description','error_uri'].includes(k))||!params.get('state')||!!params.get('code')===!!params.get('error'))return error(400);
     const result=await upstreamFetch(UPSTREAM+url.pathname+url.search,{method:'GET',redirect:'manual',headers:{'accept':'text/plain'}});
     if(result.status!==200)return error(400);
-    return new Response('Authorization received. Return to Coneale to review the connection.',{headers:{'content-type':'text/plain;charset=utf-8','cache-control':'no-store','referrer-policy':'no-referrer','x-frame-options':'DENY'}});
+    return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Return to Coneale</title><main><h1>Authorization received</h1><p>Return to Coneale to check the connection and review its tools.</p><a href="/pi/auth/connections#native-connectors">Return to Coneale</a></main></html>',{headers:{'content-type':'text/html;charset=utf-8','content-security-policy':"default-src 'none'; base-uri 'none'; frame-ancestors 'none'",'cache-control':'no-store','referrer-policy':'no-referrer','x-frame-options':'DENY'}});
   }
   if(url.search){
     const tracking=new Set(['utm_source','utm_medium','utm_campaign','utm_term','utm_content','utm_id']);
@@ -34,13 +34,15 @@ export async function handle(request,upstreamFetch=fetch){
   const headers=new Headers();
   const cookie=(request.headers.get('cookie')||'').split(';').map(s=>s.trim()).filter(s=>COOKIES.has(s.split('=')[0])).join('; ');
   if(cookie)headers.set('cookie',cookie);
-  let body;
+  let body,operation;
   if(isPost){
     const reader=request.body?.getReader();if(!reader)return error(400);
     let size=0;const parts=[];
     try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();return error(413);}parts.push(value);}}
     finally{reader.releaseLock();}
     body=new Uint8Array(size);let pos=0;for(const p of parts){body.set(p,pos);pos+=p.byteLength;}
+    const fields=new URLSearchParams(new TextDecoder().decode(body));
+    operation=fields.getAll('operation').length===1?fields.get('operation'):null;
     headers.set('origin',ORIGIN);headers.set('content-type',request.headers.get('content-type'));
   }
   const response=await upstreamFetch(UPSTREAM+url.pathname,{method:request.method,headers,body,redirect:'manual'});
@@ -50,8 +52,13 @@ export async function handle(request,upstreamFetch=fetch){
   const location=response.headers.get('location');
   if(location){
     const target=new URL(location,UPSTREAM);
-    if(!ALLOWED_REDIRECT_ORIGINS.has(target.origin)||!GET.has(target.pathname)||target.search||target.hash)return error(502);
-    out.set('location',target.pathname);
+    if(isPost&&url.pathname==='/pi/auth/connections'&&operation==='native-create'&&response.status===303&&response.headers.get('X-Coneale-Provider-Authorization')==='1'){
+      if(target.protocol!=='https:'||target.username||target.password||target.port||!target.hostname.includes('.')||target.hash||target.href.length>8192)return error(502);
+      out.set('location',target.href);out.set('referrer-policy','no-referrer');
+    }else{
+      if(!ALLOWED_REDIRECT_ORIGINS.has(target.origin)||!GET.has(target.pathname)||target.search||target.hash)return error(502);
+      out.set('location',target.pathname);
+    }
   }
   const cookies=typeof response.headers.getAll==='function'?response.headers.getAll('Set-Cookie'):response.headers.getSetCookie?.();
   if(response.headers.has('set-cookie')&&!cookies)return error(502);

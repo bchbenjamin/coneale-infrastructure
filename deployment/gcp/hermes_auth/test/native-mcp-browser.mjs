@@ -13,6 +13,13 @@ try{
   const page=await browser.newPage({viewport:{width,height:800}});
   await page.setContent(html);
   assert.equal(await page.getByRole('heading',{name:'Native Hermes connectors'}).count(),1);
+  await page.getByLabel('MCP server URL').fill('https://another.example/mcp');
+  assert.equal(await page.getByLabel('Connection name (optional)').isVisible(),false);
+  assert.equal(await page.locator('#native-auth').inputValue(),'oauth');
+  await page.getByText('Advanced options · manual credentials',{exact:true}).click();
+  await page.getByLabel('Authentication',{exact:true}).selectOption('header');
+  await page.getByLabel('Bearer credential (only for manual authentication)').fill('fixture-token');
+  assert.equal(await page.getByRole('button',{name:'Connect',exact:true}).isVisible(),true);
   await page.locator('[name="read:search"]').check();
   await page.locator('[name="write:send"]').check();
   await page.locator('[name="write_ack"]').check();

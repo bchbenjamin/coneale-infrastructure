@@ -90,6 +90,34 @@ test('uncertain sendMessage is recorded durably and never duplicated after resta
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
+test('owner callback safely reconciles an ambiguously delivered approval without resending',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'coneale-approval-uncertain-callback-'));
+ try{
+  const task=newTask(),file=join(dir,'state.json');let sends=0,resolves=0,sent;const methods=[];
+  let status='approval_required';
+  const bridge={token:key,botToken:bot,chatId:owner,origin:'https://example.test',pending:async()=>[task],
+   resolve:async(id,intent,digest)=>{assert.equal(id,task.task_id);assert.equal(digest,taskDigest(task));resolves++;status='queued';return {task_id:id,approved:intent==='approve',status};},
+   status:async()=>({task_id:task.task_id,status,operation:task.operation})};
+  const fetcher=async(url,opts)=>{
+   const method=url.split('/').at(-1),body=JSON.parse(opts.body);methods.push({method,body});
+   let result=method==='getMe'?{id:botId,is_bot:true}:method==='getWebhookInfo'?{url:''}:method==='getChat'?{id:123,type:'private'}:true;
+   if(method==='sendMessage'){sends++;sent=body;throw new Error('response lost after Telegram accepted the message');}
+   if(method==='editMessageText')result={message_id:body.message_id,chat:{id:123}};
+   return {status:200,json:async()=>({ok:true,result})};
+  };
+  const relay=new SameBotRelay({bridge,stateFile:file,fetcher});await relay.init();await relay.poll({timeout:0});await relay.notify();
+  assert.equal(relay.sent.get(task.task_id).status,'notification_uncertain');
+  const invalid=callback(task,approvalButton('wrong-key',task,'a'));invalid.message.message_id=71;invalid.message.reply_markup=sent.reply_markup;
+  await relay.decision(invalid);assert.equal(resolves,0,'a forged callback cannot recover the uncertain message');
+  const query=callback(task,sent.reply_markup.inline_keyboard[0][0].callback_data);query.message.message_id=72;query.message.reply_markup=sent.reply_markup;
+  await relay.decision(query);
+  assert.equal(resolves,1);assert.equal(sends,1,'uncertain send is never repeated');
+  assert.equal(relay.sent.get(task.task_id).messageId,72);
+  assert.equal(methods.filter(x=>x.method==='editMessageText').at(-1).body.message_id,72);
+  await relay.decision(query);assert.equal(resolves,1,'replayed callback cannot execute twice');
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
 test('concurrent approvals remain bound to their own task and Telegram message',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'coneale-approval-concurrent-'));
  try{

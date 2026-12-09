@@ -220,8 +220,15 @@ export class SameBotRelay {
       const task=(await this.bridge.pending()).find(t=>t.task_id===parsed.task);
       const record=this.sent.get(parsed.task);
       const now=Math.floor(Date.now()/1000);
+      // A sendMessage timeout is ambiguous: Telegram may have accepted the
+      // message even though the response was lost. Never resend that approval.
+      // If the owner presses its button, recover the original message ID only
+      // after the complete signed callback and displayed message are verified.
+      const recoverUncertain=record?.status==='notification_uncertain'&&record.messageId===0
+        &&Number.isSafeInteger(query.message.message_id)&&query.message.message_id>0;
       let mismatch=!this.canNotify(task)?'task_not_pending':!record?'message_record_missing':
-        record.status!=='pending'?'decision_already_started':record.messageId!==query.message.message_id?'message_id':
+        record.status!=='pending'&&!recoverUncertain?'decision_already_started':
+        !recoverUncertain&&record.messageId!==query.message.message_id?'message_id':
         record.digest!==taskDigest(task)?'task_digest':record.expiresAt!==parsed.expiry?'saved_expiry':
         parsed.expiry<=now?'callback_expired':approvalExpiry(task)!==parsed.expiry?'task_expiry':
         query.message.edit_date!==undefined?'telegram_message_edited':query.message.text!==approvalText(task)?'telegram_message_text':
@@ -235,6 +242,11 @@ export class SameBotRelay {
       const received=Buffer.from(parsed.mac);
       if(expected.length!==received.length||!timingSafeEqual(expected,received)){
         console.warn(JSON.stringify({event:'telegram_approval_callback_rejected',task:parsed.task,reason:'callback_signature'}));return;
+      }
+      if(recoverUncertain){
+        record.messageId=query.message.message_id;
+        record.status='pending';
+        record.displayedStatus='pending';
       }
       record.status='deciding';await this.persist();
       const intent=parsed.intent==='a'?'approve':'deny';

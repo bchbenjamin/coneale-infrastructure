@@ -121,6 +121,42 @@ def test_maintenance_failure_diagnostics_accept_only_fixed_sanitized_record():
     assert empty == {}
     assert "secret" not in fallback
 
+def test_native_profile_failure_diagnostic_is_retained_without_child_output():
+    import runpy
+
+    parse = runpy.run_path(str(ROOT / "deployment/oracle/maintenance-executor.py"))["deployment_failure"]
+    message, fields = parse(
+        "private child output containing token=never-store\n"
+        "CONEALE_NATIVE_FAILURE stage=runtime-profile-check category=missing_module_ruamel_yaml status=1\n"
+        "CONEALE_DEPLOYMENT_FAILURE phase=native-async-continuation line=585 status=1\n"
+    )
+    assert message == (
+        "Deployment failed in phase native-async-continuation at installer line 585 (status 1); "
+        "native step runtime-profile-check failed (missing_module_ruamel_yaml, status 1)"
+    )
+    assert fields == {
+        "deployment_phase": "native-async-continuation",
+        "installer_line": "585",
+        "installer_status": "1",
+        "native_failure_stage": "runtime-profile-check",
+        "native_failure_category": "missing_module_ruamel_yaml",
+        "native_failure_status": "1",
+    }
+    assert "never-store" not in message
+
+def test_native_profile_rollback_status_is_audited_without_child_output():
+    import runpy
+    parse=runpy.run_path(str(ROOT/"deployment/oracle/maintenance-executor.py"))["deployment_failure"]
+    message,fields=parse(
+        "private output token=x\n"
+        "CONEALE_NATIVE_FAILURE stage=gateway-active-check category=service_not_active status=3\n"
+        "CONEALE_NATIVE_ROLLBACK status=verified\n"
+        "CONEALE_DEPLOYMENT_FAILURE phase=native-async-continuation line=585 status=1\n"
+    )
+    assert "native profile rollback verified" in message
+    assert fields["native_rollback_status"]=="verified"
+    assert "token=x" not in message
+
 
 def test_executor_passes_the_actual_hashed_archive_to_installer(tmp_path, monkeypatch):
     import hashlib
@@ -201,6 +237,20 @@ def test_study_guidance_is_in_approved_installer():
         path="pai_mcp/shared_skills/study-notes/"+name
         assert path in installer and (ROOT/path).is_file()
     assert 'install -d -o root -g root -m 0755 "$(dirname "$api/$f")"' in installer
+
+def test_approved_release_contains_scoped_oracle_beeper_cli_adapter_and_skill():
+    installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()
+    block=installer.split("api_files=(",1)[1].split("\n)",1)[0]
+    for path in (
+        "integrations/__init__.py",
+        "integrations/beeper/__init__.py",
+        "integrations/beeper/cli_executor.py",
+        "pai_mcp/shared_skills/beeper-cli/SKILL.md",
+        "pai_mcp/shared_skills/beeper-cli/UPSTREAM.json",
+    ):
+        assert path in block
+        assert (ROOT/path).is_file()
+    assert 'for f in "${api_files[@]}"; do paths+=("$api/$f"); done' in installer
 
 def test_reviewed_shared_skill_catalog_is_fully_deployed():
     installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()

@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-07",
+  "as_of": "2026-12-09",
   "description": "Reviewed inventory, not a live health report. Availability depends on the deployed version, node and caller scopes. Oracle is control-plane-only; all development and execution use eligible workers.",
   "capabilities": [
     {
@@ -42,13 +42,13 @@
     {
       "id": "beeper",
       "kind": "native-mcp",
-      "access": "external read_integration verified: eight accounts and Telegram search",
+      "access": "Existing authenticated Oracle CLI verified directly; scoped CLI executor source staged, production MCP deployment pending",
       "scope": "beeper:read",
-      "state": "external-headless-bridge-verified",
+      "state": "oracle-cli-authenticated-adapter-staged",
       "dependencies": [
         "Beeper CLI 0.6.4",
-        "Beeper Server 4.3.366",
-        "user systemd"
+        "Beeper Server 4.3.386",
+        "restricted controller-to-Beeper SSH executor"
       ],
       "doc": "integrations/beeper/README.md"
     },
@@ -488,6 +488,15 @@
       "state": "reviewed-shared-reference",
       "dependencies": [],
       "doc": "docs/deployment/skill-stack.md"
+    },
+    {
+      "id": "beeper-cli",
+      "kind": "skill",
+      "scope": "context:read",
+      "access": "read_shared_skill; exact owner-authorized Beeper CLI tool routes",
+      "state": "reviewed-cli-adapter-guidance-staged",
+      "dependencies": ["Official Beeper CLI v0.6.4", "Oracle scoped CLI adapter"],
+      "doc": "integrations/beeper/README.md"
     },
     {
       "id": "coneale-branch-finish",

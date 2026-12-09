@@ -427,7 +427,7 @@ def discover_addons(query: str = "") -> dict[str, Any]:
     words=query.lower().split()
     for row in rows:
         search=json.dumps(row).lower()
-        aliases={"computer-use-linux":"desktop click screenshot mouse keyboard graphical GUI Wayland Chrome", "filesystem":"file directory list read write edit project workspace","beeper":"Telegram WhatsApp messages chat","knowledge":"Hister Nogon documents search","simular_box":"box remote browser","browser":"web browser tabs navigate","shared_memory":"memory recall context", "study-notes":"academic study learn notes textbook syllabus PDF diagrams Notion Markdown figures faculty"}
+        aliases={"computer-use-linux":"desktop click screenshot mouse keyboard graphical GUI Wayland Chrome", "filesystem":"file directory list read write edit project workspace","beeper":"Oracle Telegram WhatsApp messages chat","beeper-cli":"Oracle Beeper messaging CLI accounts contacts chat history send attachments","knowledge":"Hister Nogon documents search","simular_box":"box remote browser","browser":"web browser tabs navigate","shared_memory":"memory recall context", "study-notes":"academic study learn notes textbook syllabus PDF diagrams Notion Markdown figures faculty"}
         search+=" "+aliases.get(row["id"],"").lower()
         if words and not any(w in search for w in words):continue
         result.append({**row,"tools":routes.get(row["id"],["read_shared_skill"] if row["kind"]=="skill" else [])})

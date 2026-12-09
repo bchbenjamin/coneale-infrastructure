@@ -33,7 +33,7 @@ def test_all_registered_skills_have_pinned_files(monkeypatch):
     monkeypatch.setattr(m,"client_capabilities",lambda:{"scopes":["context:read"]})
     rows=json.loads((ROOT/"pai_mcp/capability_catalog.json").read_text())["capabilities"]
     skills=[r["id"] for r in rows if r["kind"]=="skill"]
-    assert len(skills)==27
+    assert len(skills)==28
     for name in skills:
         data=m.read_shared_skill(name)
         assert data["text"].startswith("---")
@@ -68,6 +68,9 @@ def test_native_design_and_engineering_skills_are_discoverable(monkeypatch):
         rows=m.discover_addons(name)["addons"]
         assert any(row["id"]==name and "read_shared_skill" in row["tools"] for row in rows)
         assert m.read_shared_skill(name)["text"].startswith("---")
+    assert any(row["id"] == "beeper-cli" for row in m.discover_addons("Oracle Beeper CLI messaging")["addons"])
+    beeper_skill=m.read_shared_skill("beeper-cli")
+    assert "search_chats" in beeper_skill["text"] and "beeper:write" in beeper_skill["text"]
     import hashlib
     for name in ("claude-design","popular-web-designs","systematic-debugging","dogfood","humanizer"):
         info=json.loads(m.read_shared_skill(name,"UPSTREAM.json")["text"])

@@ -40,16 +40,42 @@ PI_KNOWN_HOSTS = pathlib.Path("/home/opc/.ssh/known_hosts")
 SAFE_INSTALL_FAILURE = re.compile(
     r"CONEALE_DEPLOYMENT_FAILURE phase=([a-zA-Z0-9_-]{1,40}) line=([0-9]{1,6}) status=([0-9]{1,3})"
 )
+SAFE_NATIVE_FAILURE = re.compile(
+    r"CONEALE_NATIVE_FAILURE stage=([a-zA-Z0-9_-]{1,48}) category=([a-zA-Z0-9_-]{1,64}) status=([0-9]{1,3})"
+)
+SAFE_NATIVE_ROLLBACK = re.compile(
+    r"CONEALE_NATIVE_ROLLBACK status=(verified|failed)(?: stage=([a-zA-Z0-9_-]{1,48}))?"
+)
 
 
 def deployment_failure(stderr: str) -> tuple[str, dict[str, str]]:
-    """Extract only the installer's fixed, secret-free diagnostic record."""
-    for line in stderr.splitlines()[-20:]:
+    """Extract only fixed, allowlisted, secret-free installer diagnostics."""
+    native = None
+    native_rollback = None
+    for line in stderr.splitlines():
+        rollback_match = SAFE_NATIVE_ROLLBACK.fullmatch(line.strip())
+        if rollback_match:
+            native_rollback = rollback_match.groups()
+        native_match = SAFE_NATIVE_FAILURE.fullmatch(line.strip())
+        if native_match:
+            native = native_match.groups()
         match = SAFE_INSTALL_FAILURE.fullmatch(line.strip())
         if match:
             phase, line_number, status = match.groups()
             message = f"Deployment failed in phase {phase} at installer line {line_number} (status {status})"
-            return message, {"deployment_phase": phase, "installer_line": line_number, "installer_status": status}
+            fields = {"deployment_phase": phase, "installer_line": line_number, "installer_status": status}
+            if native:
+                step, category, native_status = native
+                message += f"; native step {step} failed ({category}, status {native_status})"
+                fields.update({"native_failure_stage": step, "native_failure_category": category,
+                               "native_failure_status": native_status})
+            if native_rollback:
+                rollback_status, rollback_stage = native_rollback
+                message += "; native profile rollback " + rollback_status
+                fields["native_rollback_status"] = rollback_status
+                if rollback_stage:
+                    fields["native_rollback_stage"] = rollback_stage
+            return message, fields
     return "Constrained installer exited with a nonzero status", {}
 
 
@@ -275,6 +301,8 @@ def execute(task: dict[str, Any]) -> None:
             if any(line.startswith("Rollback restored previous files and verified")
                    for line in result.stderr.splitlines()):
                 rollback = "verified"
+            if diagnostic.get("native_rollback_status") in {"verified", "failed"}:
+                rollback = diagnostic["native_rollback_status"]
             if diagnostic:
                 raise RuntimeError(message)
             raise RuntimeError(f"Constrained installer exited with status {result.returncode}")
@@ -296,7 +324,9 @@ def execute(task: dict[str, Any]) -> None:
         safe_error = f"{type(exc).__name__}: {message[:180]}"
         outcome = {"returncode": exit_code, "failure_category": "maintenance",
                    "deployment_phase": diagnostic.get("deployment_phase", phase),
-                   "rollback": rollback}
+                   "rollback": rollback,
+                   **{key: value for key, value in diagnostic.items()
+                      if key.startswith(("native_failure_", "native_rollback_"))}}
         get_store().finish_task(task_id, outcome, error=safe_error)
         audit(task, "maintenance_executor_failed", "failed", {
             "release": str((task.get("payload") or {}).get("release", (task.get("payload") or {}).get("revision", "")))[:40],
@@ -304,7 +334,10 @@ def execute(task: dict[str, Any]) -> None:
         })
         failure_log = {"event": "maintenance_failed", "task_id": task_id, "error_type": type(exc).__name__}
         for key, value in diagnostic.items():
-            if key in {"deployment_phase", "installer_line", "installer_status"}:
+            if key in {"deployment_phase", "installer_line", "installer_status",
+                       "native_failure_stage", "native_failure_category", "native_failure_status"}:
+                failure_log[key] = value
+            elif key.startswith("native_rollback_"):
                 failure_log[key] = value
         LOG.error(json.dumps(failure_log))
     finally:

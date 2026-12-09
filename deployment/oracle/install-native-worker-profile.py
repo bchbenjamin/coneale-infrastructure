@@ -17,14 +17,17 @@ from ruamel.yaml import YAML
 from hermes_cli.tools_config import _get_platform_tools
 c=YAML(typ='safe').load((Path.home()/'.hermes-pi/config.yaml').read_text())
 sets=_get_platform_tools(c,'telegram')
-assert not sets & set(c['agent']['disabled_toolsets'])
-assert 'personal_ai' in sets or 'mcp-personal_ai' in sets
-assert 'delegation' in sets or 'mcp-delegation' in sets
-assert c.get('delegation',{}).get('auto_resume') is True
+def require(check, condition):
+    if not condition:
+        raise SystemExit('CONEALE_PROFILE_CHECK_FAILURE check='+check)
+require('toolsets_enabled', not sets & set(c['agent']['disabled_toolsets']))
+require('personal_ai_enabled', 'personal_ai' in sets or 'mcp-personal_ai' in sets)
+require('delegation_enabled', 'delegation' in sets or 'mcp-delegation' in sets)
+require('auto_resume_enabled', c.get('delegation',{}).get('auto_resume') is True)
 from gateway.display_config import resolve_display_setting
-assert resolve_display_setting(c,'telegram','show_reasoning') is False
-assert resolve_display_setting(c,'telegram','interim_assistant_messages') is False
-assert resolve_display_setting(c,'telegram','tool_progress') == 'new'
+require('reasoning_suppressed', resolve_display_setting(c,'telegram','show_reasoning') is False)
+require('interim_messages_suppressed', resolve_display_setting(c,'telegram','interim_assistant_messages') is False)
+require('tool_progress_configured', resolve_display_setting(c,'telegram','tool_progress') == 'new')
 print('Telegram resolved toolsets:', ', '.join(sorted(sets)))
 """
 def merge_soul(original,guide):
@@ -65,25 +68,95 @@ def atomic(p,data):
         os.replace(tmp,p)
     finally:
         if os.path.exists(tmp):os.unlink(tmp)
-def run(args,**kw):
-    r=subprocess.run(args,capture_output=True,text=True,**kw)
-    if r.returncode:raise RuntimeError("Native health command failed: "+str(args[0])+" exit "+str(r.returncode))
-    return r.stdout
+_SAFE_CHECK=re.compile(r"CONEALE_PROFILE_CHECK_FAILURE check=([a-z0-9_]{1,48})")
+_SAFE_MODULE=re.compile(r"No module named ['\"]([A-Za-z0-9_.-]{1,80})['\"]")
+_FAILURE_REPORTED=False
+
+def _failure(stage,category,status):
+    global _FAILURE_REPORTED
+    # The root installer captures this fixed-format record. Never include argv,
+    # profile contents, stdout, stderr, or environment values in deployment logs.
+    safe_stage=re.sub(r"[^a-zA-Z0-9_-]","_",stage)[:48]
+    safe_category=re.sub(r"[^a-zA-Z0-9_-]","_",category)[:64]
+    print(f"CONEALE_NATIVE_FAILURE stage={safe_stage} category={safe_category} status={int(status)}",file=sys.stderr,flush=True)
+    _FAILURE_REPORTED=True
+
+def run(args,*,stage="native-command",retries=1,retry_delay=1,**kw):
+    if not 1<=retries<=3 or not 0<=retry_delay<=5:
+        raise ValueError("Unsafe native command retry policy")
+    for attempt in range(1,retries+1):
+        try:
+            r=subprocess.run(args,capture_output=True,text=True,**kw)
+        except subprocess.TimeoutExpired:
+            if attempt<retries:
+                print(f"CONEALE_NATIVE_RETRY stage={stage} attempt={attempt}/{retries} category=timeout",file=sys.stderr,flush=True)
+                time.sleep(retry_delay*attempt)
+                continue
+            _failure(stage,"timeout",124)
+            raise RuntimeError(f"Native step {stage} timed out") from None
+        except OSError:
+            # Keep exception text out: it may contain local paths or data.
+            _failure(stage,"spawn_error",127)
+            raise RuntimeError(f"Native step {stage} could not start") from None
+        if not r.returncode:
+            return r.stdout
+        if attempt<retries:
+            print(f"CONEALE_NATIVE_RETRY stage={stage} attempt={attempt}/{retries} category=command_exit",file=sys.stderr,flush=True)
+            time.sleep(retry_delay*attempt)
+            continue
+        category="command_exit"
+        check=_SAFE_CHECK.search(r.stderr)
+        module=_SAFE_MODULE.search(r.stderr)
+        if check:
+            category="profile_check_"+check.group(1)
+        elif module:
+            category="missing_module_"+module.group(1).replace(".","_").replace("-","_")
+        _failure(stage,category,r.returncode)
+        raise RuntimeError(f"Native step {stage} failed (status {r.returncode})")
+    raise AssertionError("bounded retry loop exhausted")
 def verify():
     env=dict(os.environ,HERMES_HOME=str(PROFILE))
-    print(run([str(NATIVE/".venv/bin/python"),"-c",RUNTIME_PROFILE_CHECK],env=env,cwd=NATIVE,timeout=20).strip())
-    report=run([str(P.home()/".local/bin/hermes"),"mcp","test","personal_ai"],env=env,timeout=45)
+    print(run([str(NATIVE/".venv/bin/python"),"-c",RUNTIME_PROFILE_CHECK],env=env,cwd=NATIVE,timeout=20,stage="runtime-profile-check").strip())
+    report=run([str(P.home()/".local/bin/hermes"),"mcp","test","personal_ai"],env=env,timeout=45,stage="mcp-discovery",retries=3,retry_delay=2)
     found={n for n in REQUIRED if re.search(r"(?m)^\s*"+re.escape(n)+r"\s+",report)}
-    if REQUIRED-found:raise RuntimeError("Missing native MCP tools: "+", ".join(sorted(REQUIRED-found)))
+    if REQUIRED-found:
+        _failure("mcp-discovery","missing_required_tools",1)
+        raise RuntimeError("Native MCP required tools are missing: "+", ".join(sorted(REQUIRED-found)))
     print("Native MCP connected; required tools:",", ".join(sorted(found)))
+
+def wait_gateway_active(*,stage="gateway-active-check",attempts=10,delay=1):
+    if not 1<=attempts<=15 or not 0<=delay<=3:
+        raise ValueError("Unsafe gateway health retry policy")
+    last_status=1
+    for attempt in range(1,attempts+1):
+        try:
+            result=subprocess.run(["systemctl","--user","is-active",SERVICE],capture_output=True,text=True,timeout=8)
+        except (OSError,subprocess.TimeoutExpired):
+            if attempt<attempts:
+                print(f"CONEALE_NATIVE_RETRY stage={stage} attempt={attempt}/{attempts} category=systemd_check",file=sys.stderr,flush=True)
+                time.sleep(delay)
+                continue
+            _failure(stage,"systemd_check",124)
+            raise RuntimeError("Native gateway health check could not complete") from None
+        last_status=result.returncode
+        if result.returncode==0 and result.stdout.strip()=="active":
+            return
+        if attempt<attempts:
+            print(f"CONEALE_NATIVE_RETRY stage={stage} attempt={attempt}/{attempts} category=not_active",file=sys.stderr,flush=True)
+            time.sleep(delay)
+    _failure(stage,"service_not_active",last_status)
+    raise RuntimeError("Native gateway did not become active")
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--apply",action="store_true");args=parser.parse_args()
-    if os.getuid()==0 or run(["hostname","-s"]).strip()!="hermes-network-vnic":raise SystemExit("Run as the native Oracle gateway user")
+    if os.getuid()==0 or run(["hostname","-s"],stage="identity-check").strip()!="hermes-network-vnic":raise SystemExit("Run as the native Oracle gateway user")
     files,settings=plan(PROFILE)
     print("Configured Telegram toolsets:",", ".join(settings["platform_toolsets"]["telegram"]))
     if not args.apply:return
     state=subprocess.run(["systemctl","--user","is-active",SERVICE],capture_output=True,text=True)
-    if state.returncode not in (0,3):raise RuntimeError("Could not determine native gateway state")
+    if state.returncode not in (0,3):
+        _failure("gateway-state","systemctl_state_unknown",state.returncode)
+        raise RuntimeError("Could not determine native gateway state")
     was_active=state.returncode==0 and state.stdout.strip()=="active"
     base=P.home()/".local/share/coneale-native-profile";base.mkdir(mode=0o700,parents=True,exist_ok=True)
     backup=P(tempfile.mkdtemp(prefix="rollback-",dir=base));before={}
@@ -98,17 +171,33 @@ def main():
         verify()
         if was_active:
             restarted=True
-            run(["systemctl","--user","restart",SERVICE],timeout=45)
-            time.sleep(4)
-            run(["systemctl","--user","is-active",SERVICE])
+            run(["systemctl","--user","restart",SERVICE],timeout=45,stage="gateway-restart")
+            wait_gateway_active()
             print("Native continuation profile applied; gateway restarted and active.",flush=True)
         else:
             print("Native continuation profile installed and verified; gateway was stopped and remains stopped.",flush=True)
     except BaseException:
-        for p,content in before.items():
-            if content is not None:atomic(p,content)
-            elif p.exists():p.unlink()
-        if restarted:run(["systemctl","--user","restart",SERVICE],timeout=45)
-        print("Prior profile restored.",file=sys.stderr)
+        rollback_stage="restore_files"
+        try:
+            for p,content in before.items():
+                if content is not None:atomic(p,content)
+                elif p.exists():p.unlink()
+            if any((p.read_bytes() if p.exists() else None)!=content for p,content in before.items()):
+                raise RuntimeError("Rollback file verification failed")
+            if restarted:
+                rollback_stage="restart_prior_gateway"
+                run(["systemctl","--user","restart",SERVICE],timeout=45,stage="rollback-gateway-restart")
+                rollback_stage="verify_prior_gateway"
+                wait_gateway_active(stage="rollback-gateway-health",attempts=10,delay=1)
+            print("CONEALE_NATIVE_ROLLBACK status=verified",file=sys.stderr,flush=True)
+        except BaseException:
+            print(f"CONEALE_NATIVE_ROLLBACK status=failed stage={rollback_stage}",file=sys.stderr,flush=True)
+            raise
         raise
-if __name__=="__main__":main()
+if __name__=="__main__":
+    try:
+        main()
+    except BaseException as exc:
+        if not _FAILURE_REPORTED:
+            _failure("native-installer", "exception_"+type(exc).__name__.lower(), 1)
+        raise

@@ -82,6 +82,11 @@ api_files=(
  pai_mcp/adapter.py
  pai_mcp/instructions.py
  pai_mcp/capability_catalog.json
+ integrations/__init__.py
+ integrations/beeper/__init__.py
+ integrations/beeper/cli_executor.py
+ pai_mcp/shared_skills/beeper-cli/SKILL.md
+ pai_mcp/shared_skills/beeper-cli/UPSTREAM.json
  pai_mcp/shared_skills/video-production/SKILL.md
  pai_mcp/shared_skills/video-production/UPSTREAM.json
  pai_mcp/shared_skills/video-production/reference/repositories.md

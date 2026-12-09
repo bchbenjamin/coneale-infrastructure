@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 import yaml
 import pytest
 ROOT=Path(__file__).resolve().parents[2]
@@ -23,12 +24,67 @@ def test_runtime_profile_verifier_uses_installed_hermes_yaml_parser():
     assert "import yaml" not in m.RUNTIME_PROFILE_CHECK
     compile(m.RUNTIME_PROFILE_CHECK,"<native-profile-check>","exec")
 
+def test_native_failure_diagnostic_is_stage_specific_and_never_echoes_child_output(monkeypatch,capsys):
+    monkeypatch.setattr(m.subprocess,"run",lambda *a,**k:SimpleNamespace(
+        returncode=1,stdout="private output",stderr="ModuleNotFoundError: No module named 'ruamel.yaml'\n"))
+    with pytest.raises(RuntimeError,match="runtime-profile-check"):
+        m.run(["python"],stage="runtime-profile-check")
+    output=capsys.readouterr().err
+    assert "CONEALE_NATIVE_FAILURE stage=runtime-profile-check category=missing_module_ruamel_yaml status=1" in output
+    assert "private output" not in output and "No module named" not in output
+
+def test_mcp_discovery_retries_transient_exit_with_a_fixed_bound(monkeypatch,capsys):
+    results=iter((SimpleNamespace(returncode=1,stdout="",stderr="transient link failure"),
+                  SimpleNamespace(returncode=0,stdout="tools ok",stderr="")))
+    sleeps=[]
+    monkeypatch.setattr(m.subprocess,"run",lambda *a,**k:next(results))
+    monkeypatch.setattr(m.time,"sleep",sleeps.append)
+    assert m.run(["hermes","mcp","test"],stage="mcp-discovery",retries=3,retry_delay=2)=="tools ok"
+    assert sleeps==[2]
+    assert "CONEALE_NATIVE_RETRY stage=mcp-discovery attempt=1/3 category=command_exit" in capsys.readouterr().err
+
+def test_native_retry_policy_rejects_unbounded_or_non_integer_limits():
+    with pytest.raises(ValueError):m.run(["hermes"],retries=100)
+    with pytest.raises(ValueError):m.run(["hermes"],retries=0)
+
+def test_gateway_health_check_retries_until_active(monkeypatch,capsys):
+    states=iter((SimpleNamespace(returncode=3,stdout="inactive",stderr=""),
+                 SimpleNamespace(returncode=0,stdout="active\n",stderr="")))
+    sleeps=[]
+    monkeypatch.setattr(m.subprocess,"run",lambda *a,**k:next(states))
+    monkeypatch.setattr(m.time,"sleep",sleeps.append)
+    m.wait_gateway_active(attempts=3,delay=1)
+    assert sleeps==[1]
+    assert "CONEALE_NATIVE_RETRY stage=gateway-active-check attempt=1/3 category=not_active" in capsys.readouterr().err
+
+def test_gateway_health_failure_has_safe_stage_marker(monkeypatch,capsys):
+    monkeypatch.setattr(m.subprocess,"run",lambda *a,**k:SimpleNamespace(returncode=3,stdout="failed",stderr="private setting"))
+    monkeypatch.setattr(m.time,"sleep",lambda _:None)
+    with pytest.raises(RuntimeError,match="did not become active"):
+        m.wait_gateway_active(attempts=2,delay=0)
+    diagnostic=capsys.readouterr().err
+    assert "CONEALE_NATIVE_FAILURE stage=gateway-active-check category=service_not_active status=3" in diagnostic
+    assert "private setting" not in diagnostic
+
+def test_native_rollback_is_verified_and_reported():
+    text=(ROOT/"deployment/oracle/install-native-worker-profile.py").read_text()
+    assert "CONEALE_NATIVE_ROLLBACK status=verified" in text
+    assert "CONEALE_NATIVE_ROLLBACK status=failed stage=" in text
+    assert "Rollback file verification failed" in text
+    assert "wait_gateway_active(stage=\"rollback-gateway-health\"" in text
+
+def test_runtime_profile_check_identifies_failed_policy_without_dumping_profile():
+    assert "CONEALE_PROFILE_CHECK_FAILURE check=" in m.RUNTIME_PROFILE_CHECK
+    assert "auto_resume_enabled" in m.RUNTIME_PROFILE_CHECK
+    assert "interim_messages_suppressed" in m.RUNTIME_PROFILE_CHECK
+
 def test_owner_release_always_installs_profile_without_starting_stopped_gateway():
     installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()
     install=installer.index('install-native-worker-profile.py" --apply')
     active_branch=installer.index('if [[ "$native_gateway_was_active" == 1 ]]; then',install)
     assert install < active_branch
     assert "pre-existing stopped gateway was not started" in installer[active_branch:]
+    assert 'stage="mcp-discovery"' in (ROOT/"deployment/oracle/install-native-worker-profile.py").read_text()
 
 def test_plan(tmp_path):
     p=tmp_path

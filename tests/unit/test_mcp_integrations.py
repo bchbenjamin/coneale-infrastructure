@@ -1,5 +1,10 @@
 import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import uuid
 import pytest
+from pai_mcp import integrations
 from pai_mcp.integrations import available_integrations, call_readonly, call_beeper_write, SERVICES
 
 def test_federation_scopes_and_opt_in(monkeypatch):
@@ -18,22 +23,53 @@ def test_federation_scopes_and_opt_in(monkeypatch):
 
 
 def test_oracle_beeper_is_opt_in_and_has_separate_read_write_scopes(monkeypatch):
-    monkeypatch.delenv("PAI_BEEPER_MCP_TOKEN", raising=False)
-    assert SERVICES["beeper"][0] == "http://127.0.0.1:23374/v0/mcp"
+    assert "beeper" not in SERVICES
+    monkeypatch.setattr(integrations, "_beeper_executor_ready", lambda: False)
     assert available_integrations({"beeper:read"}) == {"integrations": [{
-        "name": "beeper", "configured": False,
-        "allowed_tools": sorted({"get_accounts", "search", "search_chats", "get_chat",
+        "name": "beeper", "configured": False, "transport": "restricted-oracle-cli",
+        "allowed_tools": sorted({"get_accounts", "search_chats", "get_chat",
                                   "search_messages", "list_messages", "download_attachment",
-                                  "search_contacts"}),
+                                  "search_contacts"}), "status": "executor_not_installed",
     }]}
     write_tools = set(available_integrations({"beeper:read", "beeper:write"})["integrations"][0]["allowed_tools"])
-    assert {"send_message", "upload_file", "edit_message", "start_chat"} <= write_tools
+    assert {"send_message", "upload_file"} <= write_tools
+    assert "edit_message" not in write_tools and "start_chat" not in write_tools
     write_only = available_integrations({"beeper:write"})["integrations"][0]["allowed_tools"]
     assert "send_message" in write_only
     assert "get_accounts" not in write_only
     with pytest.raises(PermissionError):
+        asyncio.run(call_beeper_write("send_message", {"chat_id": "fixture"}, {"nodes:admin"}))
+    with pytest.raises(PermissionError):
         asyncio.run(call_beeper_write("send_message", {"chat_id": "fixture"}, {"beeper:read"}))
     with pytest.raises(PermissionError):
         asyncio.run(call_beeper_write("delete_message", {"chat_id": "fixture"}, {"beeper:write"}))
-    with pytest.raises(RuntimeError, match="Integration not configured"):
-        asyncio.run(call_beeper_write("send_message", {"chat_id": "fixture"}, {"beeper:write"}))
+    with pytest.raises(RuntimeError, match="CLI executor is not installed"):
+        asyncio.run(call_beeper_write("send_message", {"chat_id": "fixture", "text": "x",
+                                                     "request_id": str(uuid.uuid4())}, {"beeper:write"}))
+
+
+def test_cli_read_uses_fixed_ssh_target_and_json_stdin(monkeypatch, tmp_path):
+    monkeypatch.setattr(integrations, "_BEEPER_KEY", tmp_path / "key")
+    monkeypatch.setattr(integrations, "_BEEPER_KNOWN_HOSTS", tmp_path / "known_hosts")
+    integrations._BEEPER_KEY.write_text("fixture")
+    integrations._BEEPER_KNOWN_HOSTS.write_text("fixture")
+    calls=[]
+    monkeypatch.setattr(integrations.subprocess, "run", lambda argv, **kwargs: calls.append((argv, kwargs)) or
+                        SimpleNamespace(returncode=0, stdout=b'{"ok":true,"result":{"accounts":[]}}'))
+    out=integrations._call_beeper_cli("get_accounts", {})
+    argv, kwargs=calls[0]
+    assert out == {"accounts": []}
+    assert argv[-1] == "ubuntu@10.0.1.152"
+    assert "-i" in argv and str(integrations._BEEPER_KEY) in argv
+    assert "send" not in argv and "--target" not in argv
+    assert kwargs["input"] == b'{"tool":"get_accounts","arguments":{}}'
+    assert kwargs["timeout"] == 70 and kwargs["stderr"] is integrations.subprocess.DEVNULL
+
+
+def test_cli_read_rejects_shell_or_unknown_tool_before_ssh(monkeypatch):
+    monkeypatch.setattr(integrations, "_beeper_executor_ready", lambda: True)
+    monkeypatch.setattr(integrations.subprocess, "run", lambda *a, **k: pytest.fail("SSH must not run"))
+    with pytest.raises(PermissionError):
+        integrations._call_beeper_cli("shell", {"command": "id"})
+    with pytest.raises(ValueError):
+        integrations._call_beeper_cli("search_chats", {"query": "x", "command": "id"})

@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import subprocess
 import httpx
 from typing import Any
 from mcp import ClientSession
@@ -13,18 +14,15 @@ from mcp.client.streamable_http import streamablehttp_client
 # Never accept caller-supplied URLs, headers, commands, or upstream tool aliases.
 SERVICES = {
     "box": ("https://mcp.box.simular.ai/mcp", "PAI_BOX_MCP_TOKEN", "box:read", frozenset({"box_list"})),
-    # Oracle Beeper is authoritative. This is the controller's loopback-only
-    # VCN tunnel, never the obsolete Pi-local Beeper test profile.
-    "beeper": ("http://127.0.0.1:23374/v0/mcp", "PAI_BEEPER_MCP_TOKEN", "beeper:read", frozenset({
-        "get_accounts", "search", "search_chats", "get_chat", "search_messages",
-        "list_messages", "download_attachment", "search_contacts",
-    })),
 }
 
-_BEEPER_WRITE_TOOLS = frozenset({
-    "send_message", "upload_file", "start_chat", "edit_message", "react",
-    "archive_chat", "set_chat_reminder", "clear_chat_reminder",
-})
+_BEEPER_READ_TOOLS = frozenset({"get_accounts", "get_chat", "search_chats", "search_messages",
+                                 "list_messages", "search_contacts", "download_attachment"})
+_BEEPER_WRITE_TOOLS = frozenset({"send_message", "upload_file"})
+_BEEPER_DESTINATION = "ubuntu@10.0.1.152"
+_BEEPER_KEY = Path(os.environ.get("CONEALE_BEEPER_SSH_KEY", "/etc/personal-ai/beeper_cli_key"))
+_BEEPER_KNOWN_HOSTS = Path(os.environ.get("CONEALE_BEEPER_SSH_KNOWN_HOSTS", "/etc/personal-ai/beeper_known_hosts"))
+_BEEPER_EXECUTOR_MAX = 10 * 1024 * 1024
 
 BOX_PROBES = frozenset({"hostname", "uptime", "uname -m", "free -m"})
 
@@ -32,9 +30,8 @@ BOX_PROBES = frozenset({"hostname", "uptime", "uname -m", "free -m"})
 def available_integrations(scopes: set[str]) -> dict[str, Any]:
     integrations = []
     for name, (_, token_env, read_scope, read_tools) in SERVICES.items():
-        is_admin = "nodes:admin" in scopes
-        can_read = read_scope in scopes or is_admin
-        can_write = name == "beeper" and ("beeper:write" in scopes or is_admin)
+        can_read = read_scope in scopes
+        can_write = False
         if not can_read and not can_write:
             continue
         allowed_tools = set(read_tools) if can_read else set()
@@ -45,14 +42,87 @@ def available_integrations(scopes: set[str]) -> dict[str, Any]:
             "configured": bool(os.environ.get(token_env)),
             "allowed_tools": sorted(allowed_tools),
         })
+    can_read = "beeper:read" in scopes
+    can_write = "beeper:write" in scopes
+    if can_read or can_write:
+        ready = _beeper_executor_ready()
+        allowed = set(_BEEPER_READ_TOOLS) if can_read else set()
+        if can_write:
+            allowed.update(_BEEPER_WRITE_TOOLS)
+        integrations.append({"name": "beeper", "configured": ready,
+                             "transport": "restricted-oracle-cli", "allowed_tools": sorted(allowed),
+                             "status": "ready" if ready else "executor_not_installed"})
     return {"integrations": integrations}
 
 
+def _beeper_executor_ready() -> bool:
+    return (_BEEPER_KEY.is_file() and _BEEPER_KNOWN_HOSTS.is_file()
+            and os.access(_BEEPER_KEY, os.R_OK) and os.access(_BEEPER_KNOWN_HOSTS, os.R_OK))
+
+
+def _call_beeper_cli(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Call the forced-command Beeper CLI adapter on the Oracle Beeper VM.
+
+    The controller sends a JSON request over SSH stdin. Its key is restricted
+    server-side to the adapter; no caller-controlled command or URL is passed.
+    """
+    from integrations.beeper.cli_executor import READ_TOOLS, WRITE_TOOLS, RequestError, command
+    if tool not in READ_TOOLS | WRITE_TOOLS:
+        raise PermissionError("Beeper tool is not on the reviewed CLI allowlist")
+    if not isinstance(arguments, dict):
+        raise ValueError("Beeper arguments must be an object")
+    # Validate the full field set locally before sending it. The remote wrapper
+    # repeats all checks and maps the request to fixed CLI argv.
+    command(tool, arguments)
+    encoded = json.dumps({"tool": tool, "arguments": arguments}, ensure_ascii=False,
+                         separators=(",", ":")).encode("utf-8")
+    if len(encoded) > _BEEPER_EXECUTOR_MAX:
+        raise ValueError("Beeper request exceeds the transfer limit")
+    if not _beeper_executor_ready():
+        raise RuntimeError("Oracle Beeper CLI executor is not installed")
+    argv = ["/usr/bin/ssh", "-T", "-p", "22", "-i", str(_BEEPER_KEY),
+            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+            "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8",
+            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "-o", "UserKnownHostsFile=" + str(_BEEPER_KNOWN_HOSTS),
+            _BEEPER_DESTINATION]
+    try:
+        result = subprocess.run(argv, input=encoded, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=70, check=False,
+                                env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LANG": "C.UTF-8"})
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Oracle Beeper operation timed out") from None
+    except OSError:
+        raise RuntimeError("Oracle Beeper executor could not be started") from None
+    if result.returncode or len(result.stdout) > _BEEPER_EXECUTOR_MAX:
+        raise RuntimeError("Oracle Beeper executor is unavailable")
+    try:
+        response = json.loads(result.stdout)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise RuntimeError("Oracle Beeper executor returned invalid JSON") from None
+    if not isinstance(response, dict) or response.get("ok") is not True:
+        error = response.get("error", {}) if isinstance(response, dict) else {}
+        code = error.get("code") if isinstance(error, dict) else None
+        message = error.get("message") if isinstance(error, dict) else None
+        if code in {"invalid_argument", "forbidden", "unauthorized", "idempotency_conflict",
+                    "operation_uncertain", "timeout", "result_too_large"} and isinstance(message, str):
+            raise RequestError(code, message)
+        raise RuntimeError("Oracle Beeper CLI request failed")
+    return response["result"]
+
+
 async def call_readonly(name: str, tool: str, arguments: dict[str, Any], scopes: set[str]) -> dict[str, Any]:
+    if name == "beeper":
+        if "beeper:read" not in scopes:
+            raise PermissionError("Beeper read scope required")
+        if tool not in _BEEPER_READ_TOOLS:
+            raise PermissionError("Tool is not on the Beeper read-only allowlist")
+        result = await asyncio.to_thread(_call_beeper_cli, tool, arguments)
+        return {"integration": "beeper", "tool": tool, "result": result}
     if name not in SERVICES:
         raise ValueError("Unknown integration")
     url, token_env, scope, tools = SERVICES[name]
-    if scope not in scopes and "nodes:admin" not in scopes:
+    if scope not in scopes:
         raise PermissionError("Integration scope required")
     if tool not in tools:
         raise PermissionError("Tool is not on the read-only allowlist")
@@ -61,12 +131,14 @@ async def call_readonly(name: str, tool: str, arguments: dict[str, Any], scopes:
 
 async def call_beeper_write(tool: str, arguments: dict[str, Any], scopes: set[str]) -> dict[str, Any]:
     """Invoke a bounded Beeper write tool only for an owner-granted write scope."""
-    if "beeper:write" not in scopes and "nodes:admin" not in scopes:
+    if "beeper:write" not in scopes:
         raise PermissionError("Beeper write scope required")
     if tool not in _BEEPER_WRITE_TOOLS:
         raise PermissionError("Tool is not on the Beeper write allowlist")
-    url, token_env, _, _ = SERVICES["beeper"]
-    return await _call_upstream_mcp("beeper", url, token_env, tool, arguments)
+    if tool not in _BEEPER_WRITE_TOOLS:
+        raise PermissionError("Tool is not on the Beeper write allowlist")
+    result = await asyncio.to_thread(_call_beeper_cli, tool, arguments)
+    return {"integration": "beeper", "tool": tool, "result": result}
 
 
 async def _call_upstream_mcp(name: str, url: str, token_env: str, tool: str,

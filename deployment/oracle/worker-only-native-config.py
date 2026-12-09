@@ -10,8 +10,9 @@ import yaml
 
 # Native gateways can plan and access shared state but must delegate actual work.
 SAFE = ("todo", "memory", "session_search", "clarify", "personal_ai")
+TELEGRAM_EXTRA = ("delegation",)
 BLOCKED = ("terminal", "file", "browser", "computer_use", "code_execution",
-           "project", "skills_hub", "delegation", "kanban", "cronjob",
+           "project", "skills_hub", "kanban", "cronjob",
            "connections", "desktop_ui", "web", "search", "browser_vault")
 PLATFORMS = ("cli", "telegram", "discord", "whatsapp", "slack", "signal",
              "qqbot", "teams", "google_chat", "api_server", "api-server",
@@ -31,13 +32,39 @@ def worker_config(config: dict) -> dict:
     if not isinstance(platforms, dict) or not isinstance(agent, dict):
         raise ValueError("Invalid native configuration")
     for name in set(platforms) | set(PLATFORMS):
-        platforms[name] = list(SAFE)
+        platforms[name] = list(SAFE) + (list(TELEGRAM_EXTRA) if name == "telegram" else [])
     previous = agent.get("disabled_toolsets", [])
     if not isinstance(previous, list) or any(not isinstance(x,str) for x in previous):
         raise ValueError("Review existing disabled_toolsets before changing")
     if "personal_ai" in previous or "mcp-personal_ai" in previous:
         raise ValueError("Personal AI MCP already disabled; review owner policy")
-    agent["disabled_toolsets"] = list(dict.fromkeys([*previous,*BLOCKED]))
+    # Telegram needs the existing persisted Hermes delegation scheduler to monitor
+    # approved tasks and resume the originating conversation. Other surfaces stay
+    # unable to delegate; child agents inherit the narrow Telegram toolset.
+    agent["disabled_toolsets"] = list(dict.fromkeys([
+        *[x for x in previous if x not in {"delegation", "mcp-delegation"}], *BLOCKED
+    ]))
+    delegation = result.setdefault("delegation", {})
+    if not isinstance(delegation, dict):
+        raise ValueError("Invalid native delegation configuration")
+    delegation["auto_resume"] = True
+    delegation.setdefault("auto_resume_deadline_minutes", 45)
+    delegation.setdefault("max_iterations", 40)
+    delegation.setdefault("max_concurrent_children", 2)
+    display = result.setdefault("display", {})
+    if not isinstance(display, dict):
+        raise ValueError("Invalid native display configuration")
+    display_platforms = display.setdefault("platforms", {})
+    if not isinstance(display_platforms, dict):
+        raise ValueError("Invalid native platform display configuration")
+    telegram_display = display_platforms.setdefault("telegram", {})
+    if not isinstance(telegram_display, dict):
+        raise ValueError("Invalid Telegram display configuration")
+    telegram_display.update({
+        "show_reasoning": False,
+        "interim_assistant_messages": False,
+        "tool_progress": "new",
+    })
     return result
 
 def main():

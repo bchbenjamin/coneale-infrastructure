@@ -33,6 +33,20 @@ def test_unknown_mcp_tool_is_rejected_without_api_call():
     assert adapter.handle_tool_call("run_root", {})["isError"] is True
 
 
+def test_get_task_forwards_a_bounded_wait():
+    seen = []
+    client = httpx.Client(transport=httpx.MockTransport(
+        lambda request: (seen.append(request) or httpx.Response(200, json={"status": "completed"}))
+    ))
+    adapter = MCPProtocolAdapter("http://pai.test", "client-token", client)
+    result = adapter.handle_tool_call("get_task", {"task_id": "task-one", "wait_seconds": 12})
+    assert result["isError"] is False
+    assert seen[0].url.path == "/v1/tasks/task-one"
+    assert seen[0].url.params["wait_seconds"] == "12.0"
+    schema = next(tool["inputSchema"] for tool in AVAILABLE_TOOLS if tool["name"] == "get_task")
+    assert schema["properties"]["wait_seconds"]["maximum"] == 30
+
+
 def test_official_mcp_server_registers_expected_tools():
     from pai_mcp.server import server
 

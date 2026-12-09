@@ -39,10 +39,13 @@ AVAILABLE_TOOLS = [
     },
     {
         "name": "get_task",
-        "description": "Get task status and result.",
+        "description": "Get task status and result. Optional wait_seconds performs a bounded long-poll for a state change (0-30 seconds).",
         "inputSchema": {
             "type": "object",
-            "properties": {"task_id": {"type": "string"}},
+            "properties": {
+                "task_id": {"type": "string"},
+                "wait_seconds": {"type": "number", "minimum": 0, "maximum": 30},
+            },
             "required": ["task_id"],
         },
     },
@@ -122,7 +125,11 @@ class MCPProtocolAdapter:
                     "expected_consequences": arguments.get("expected_consequences"),
                 },
             ),
-            "get_task": ("GET", f"/v1/tasks/{arguments.get('task_id', '')}", None),
+            "get_task": (
+                "GET",
+                f"/v1/tasks/{quote(str(arguments.get('task_id', '')), safe='')}?wait_seconds={float(arguments.get('wait_seconds', 0))}",
+                None,
+            ),
             "query_context": (
                 "POST",
                 "/v1/context/query",

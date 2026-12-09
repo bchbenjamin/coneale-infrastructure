@@ -7,15 +7,18 @@ ROOT=P(__file__).resolve().parents[2]
 PROFILE=P.home()/".hermes-pi"
 NATIVE=P.home()/".hermes/hermes-agent"
 SERVICE="hermes-gateway-oracle.service"
-MARK="<!-- coneale-worker-routing-v2 -->"
-END="<!-- /coneale-worker-routing-v2 -->"
+MARK="<!-- coneale-worker-routing-v3 -->"
+END="<!-- /coneale-worker-routing-v3 -->"
+LEGACY_MARK="<!-- coneale-worker-routing-v2 -->"
+LEGACY_END="<!-- /coneale-worker-routing-v2 -->"
 REQUIRED={"list_nodes","get_task","submit_task","discover_addons","browser_start","browser_action","desktop_action","desktop_result","read_shared_skill","study_prepare_sources"}
 def merge_soul(original,guide):
-    if MARK in original:
-        if original.count(MARK)!=1 or original.count(END)!=1:raise ValueError("Ambiguous routing markers")
-        a=original.index(MARK);b=original.index(END,a)+len(END)
-        return original[:a]+guide.strip()+original[b:]
-    if END in original:raise ValueError("Unmatched routing marker")
+    for mark,end in ((MARK,END),(LEGACY_MARK,LEGACY_END)):
+        if mark in original:
+            if original.count(mark)!=1 or original.count(end)!=1:raise ValueError("Ambiguous routing markers")
+            a=original.index(mark);b=original.index(end,a)+len(end)
+            return original[:a]+guide.strip()+original[b:]
+        if end in original:raise ValueError("Unmatched routing marker")
     first,sep,rest=original.partition("\n")
     return first+sep+"\n"+guide.strip()+"\n"+rest
 def checked(p,profile):
@@ -60,6 +63,12 @@ c=yaml.safe_load((Path.home()/'.hermes-pi/config.yaml').read_text())
 sets=_get_platform_tools(c,'telegram')
 assert not sets & set(c['agent']['disabled_toolsets'])
 assert 'personal_ai' in sets or 'mcp-personal_ai' in sets
+assert 'delegation' in sets or 'mcp-delegation' in sets
+assert c.get('delegation',{}).get('auto_resume') is True
+from gateway.display_config import resolve_display_setting
+assert resolve_display_setting(c,'telegram','show_reasoning') is False
+assert resolve_display_setting(c,'telegram','interim_assistant_messages') is False
+assert resolve_display_setting(c,'telegram','tool_progress') == 'new'
 print('Telegram resolved toolsets:', ', '.join(sorted(sets)))
 """
     print(run([str(NATIVE/".venv/bin/python"),"-c",code],env=env,cwd=NATIVE,timeout=20).strip())

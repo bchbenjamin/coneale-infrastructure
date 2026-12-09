@@ -116,6 +116,10 @@ api_files=(
 )
 executor_file=deployment/oracle/maintenance-executor.py
 executor_unit=deployment/oracle/coneale-maintenance-executor.service
+native_profile_files=(.hermes-pi/config.yaml .hermes-pi/SOUL.md .hermes-pi/skills/worker-routing/SKILL.md .hermes-pi/skills/browser-workflow/SKILL.md .hermes-pi/skills/study-notes/SKILL.md .hermes-pi/skills/video-production/SKILL.md)
+for f in deployment/oracle/install-native-worker-profile.py deployment/oracle/worker-only-native-config.py integrations/hermes/worker-routing.md; do
+ [[ -f "$stage/$f" && ! -L "$stage/$f" ]] || { echo "Reviewed release is missing native continuation component: $f" >&2; exit 1; }
+done
 [[ -f "$stage/$executor_file" && ! -L "$stage/$executor_file" && -f "$stage/$executor_unit" && ! -L "$stage/$executor_unit" ]] || { echo 'Reviewed release must include the constrained maintenance executor and unit.' >&2; exit 1; }
 for f in deployment/oracle/sync-owner-soul.py deployment/oracle/coneale-owner-soul-sync.service deployment/oracle/coneale-owner-soul-sync.path deployment/systemd/personal-ai-mcp.service; do
  [[ -f "$stage/$f" && ! -L "$stage/$f" ]] || { echo "Reviewed release is missing required owner-profile component: $f" >&2; exit 1; }
@@ -197,8 +201,13 @@ chmod 700 "$backup"
 paths=("$authenv" "$apienv" "$approvalfile" "$botfile" /usr/local/libexec/coneale-maintenance-executor.py /etc/systemd/system/coneale-maintenance-executor.service)
 paths+=("$maintenanceenv" /etc/hermes-auth/mcp-registry-key /etc/hermes-auth/mcp-registry-broker-token /etc/personal-ai/mcp-registry-broker-token)
 paths+=(/usr/local/libexec/coneale-sync-owner-soul.py /etc/systemd/system/coneale-owner-soul-sync.service /etc/systemd/system/coneale-owner-soul-sync.path /etc/systemd/system/personal-ai-mcp.service /var/lib/pai-mcp/owner/SOUL.md)
+for f in "${native_profile_files[@]}"; do paths+=("/home/opc/$f"); done
 owner_soul_path_was_enabled=0
 systemctl is-enabled --quiet coneale-owner-soul-sync.path && owner_soul_path_was_enabled=1 || true
+native_gateway_was_active=0
+native_profile_attempted=0
+native_user_systemctl() { runuser -u opc -- env HOME=/home/opc XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus systemctl --user "$@"; }
+native_user_systemctl is-active --quiet hermes-gateway-oracle.service && native_gateway_was_active=1 || true
 relay_state=/var/lib/hermes-auth/same-bot-approvals.json
 if [[ -f "$relay_state" && ! -L "$relay_state" ]]; then cp -a --parents "$relay_state" "$backup"; fi
 for f in "${api_files[@]}"; do paths+=("$api/$f"); done
@@ -293,6 +302,7 @@ rollback() {
   systemctl reset-failed hermes-auth.service || restore_ok=0
   systemctl restart hermes-auth.service || restore_ok=0
   if [[ "$owner_soul_path_was_enabled" == 1 ]]; then systemctl enable --now coneale-owner-soul-sync.path || restore_ok=0; else systemctl disable --now coneale-owner-soul-sync.path >/dev/null 2>&1 || true; fi
+  if [[ "$native_profile_attempted" == 1 && "$native_gateway_was_active" == 1 ]]; then native_user_systemctl restart hermes-gateway-oracle.service || restore_ok=0; fi
   if [[ "$executor_was_enabled" == 1 ]]; then systemctl enable coneale-maintenance-executor.service || restore_ok=0; fi
   if [[ "$executor_was_active" == 1 && -z "$approved_task_id" ]]; then systemctl restart coneale-maintenance-executor.service || restore_ok=0; fi
   if [[ -n "$approved_task_id" ]]; then schedule_executor_refresh || restore_ok=0; fi
@@ -544,4 +554,13 @@ PY_HEALTH
 fi
 if [[ -n "$approved_task_id" ]]; then schedule_executor_refresh; fi
 echo 'Existing Hermes Telegram polling transport and single-click owner approvals installed.'
+if [[ "$native_gateway_was_active" == 1 ]]; then
+ phase=native-async-continuation
+ native_profile_attempted=1
+ runuser -u opc -- env HOME=/home/opc XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /usr/bin/python3 "$stage/deployment/oracle/install-native-worker-profile.py" --apply
+ native_user_systemctl is-active --quiet hermes-gateway-oracle.service
+ echo 'Native Telegram async task continuation installed with restricted delegation, bounded status waits, auto-resume and quiet reasoning output.'
+else
+ echo 'Native Telegram profile not modified because the existing gateway was inactive; no task continuation claimed.'
+fi
 trap - ERR INT TERM

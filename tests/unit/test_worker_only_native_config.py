@@ -14,7 +14,16 @@ def test_native_worker_policy():
     assert before["platform_toolsets"]["telegram"]==["hermes-telegram"]
     for tools in updated["platform_toolsets"].values():
         assert "personal_ai" in tools
-        assert not set(tools)&set(module.BLOCKED)
+    assert "delegation" in updated["platform_toolsets"]["telegram"]
+    assert all("delegation" not in tools for key, tools in updated["platform_toolsets"].items() if key != "telegram")
+    assert "delegation" not in updated["agent"]["disabled_toolsets"]
+    assert updated["delegation"]["auto_resume"] is True
+    assert updated["delegation"]["max_iterations"] == 40
+    assert updated["delegation"]["max_concurrent_children"] == 2
+    assert updated["display"]["platforms"]["telegram"]["show_reasoning"] is False
+    assert updated["display"]["platforms"]["telegram"]["interim_assistant_messages"] is False
+    assert updated["display"]["platforms"]["telegram"]["tool_progress"] == "new"
+    assert all(not (set(tools)&set(module.BLOCKED)) for tools in updated["platform_toolsets"].values())
     assert "vision" in updated["agent"]["disabled_toolsets"]
     assert set(module.BLOCKED)<=set(updated["agent"]["disabled_toolsets"])
     assert module.worker_config(updated)==updated

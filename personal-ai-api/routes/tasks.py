@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -268,7 +269,19 @@ def get_owner_overview(client: dict = Depends(require_scope("tasks:approve"))):
 
 
 @router.get("/tasks/{task_id}")
-def get_task(task_id: str, client: dict = Depends(get_current_client)):
+def get_task(
+    task_id: str,
+    wait_seconds: float = 0,
+    client: dict = Depends(get_current_client),
+):
+    """Read an owned task, optionally waiting briefly for a state transition.
+
+    The bounded wait lets a native gateway monitor approval and execution without
+    hammering the API. It is deliberately not a durable workflow by itself; the
+    caller must persist its continuation in its own session/delegation store.
+    """
+    if not 0 <= wait_seconds <= 30:
+        raise HTTPException(400, "wait_seconds must be between 0 and 30")
     task = get_store().get_task(task_id)
     if not task:
         raise HTTPException(404, "Task not found")
@@ -277,6 +290,24 @@ def get_task(task_id: str, client: dict = Depends(get_current_client)):
         and "nodes:admin" not in client["scopes"]
     ):
         raise HTTPException(403, "Task belongs to another client")
+    if wait_seconds:
+        initial_status = task.get("status")
+        deadline = time.monotonic() + wait_seconds
+        terminal = {"completed", "failed", "rejected", "expired", "cancelled"}
+        while time.monotonic() < deadline:
+            if task.get("status") in terminal or task.get("status") != initial_status:
+                break
+            time.sleep(min(0.5, max(0, deadline - time.monotonic())))
+            current = get_store().get_task(task_id)
+            if not current:
+                raise HTTPException(404, "Task not found")
+            if current["client_id"] != client["client_id"] and "nodes:admin" not in client["scopes"]:
+                raise HTTPException(403, "Task belongs to another client")
+            task = current
+            if task.get("status") in terminal or task.get("status") != initial_status:
+                break
+        else:
+            task["wait_timed_out"] = True
     task.pop("trusted_execution", None)
     return _approval_metadata(task)
 

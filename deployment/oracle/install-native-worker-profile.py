@@ -12,6 +12,21 @@ END="<!-- /coneale-worker-routing-v3 -->"
 LEGACY_MARK="<!-- coneale-worker-routing-v2 -->"
 LEGACY_END="<!-- /coneale-worker-routing-v2 -->"
 REQUIRED={"list_nodes","get_task","submit_task","discover_addons","browser_start","browser_action","desktop_action","desktop_result","read_shared_skill","study_prepare_sources"}
+RUNTIME_PROFILE_CHECK="""from pathlib import Path
+from ruamel.yaml import YAML
+from hermes_cli.tools_config import _get_platform_tools
+c=YAML(typ='safe').load((Path.home()/'.hermes-pi/config.yaml').read_text())
+sets=_get_platform_tools(c,'telegram')
+assert not sets & set(c['agent']['disabled_toolsets'])
+assert 'personal_ai' in sets or 'mcp-personal_ai' in sets
+assert 'delegation' in sets or 'mcp-delegation' in sets
+assert c.get('delegation',{}).get('auto_resume') is True
+from gateway.display_config import resolve_display_setting
+assert resolve_display_setting(c,'telegram','show_reasoning') is False
+assert resolve_display_setting(c,'telegram','interim_assistant_messages') is False
+assert resolve_display_setting(c,'telegram','tool_progress') == 'new'
+print('Telegram resolved toolsets:', ', '.join(sorted(sets)))
+"""
 def merge_soul(original,guide):
     for mark,end in ((MARK,END),(LEGACY_MARK,LEGACY_END)):
         if mark in original:
@@ -56,22 +71,7 @@ def run(args,**kw):
     return r.stdout
 def verify():
     env=dict(os.environ,HERMES_HOME=str(PROFILE))
-    code="""import yaml
-from pathlib import Path
-from hermes_cli.tools_config import _get_platform_tools
-c=yaml.safe_load((Path.home()/'.hermes-pi/config.yaml').read_text())
-sets=_get_platform_tools(c,'telegram')
-assert not sets & set(c['agent']['disabled_toolsets'])
-assert 'personal_ai' in sets or 'mcp-personal_ai' in sets
-assert 'delegation' in sets or 'mcp-delegation' in sets
-assert c.get('delegation',{}).get('auto_resume') is True
-from gateway.display_config import resolve_display_setting
-assert resolve_display_setting(c,'telegram','show_reasoning') is False
-assert resolve_display_setting(c,'telegram','interim_assistant_messages') is False
-assert resolve_display_setting(c,'telegram','tool_progress') == 'new'
-print('Telegram resolved toolsets:', ', '.join(sorted(sets)))
-"""
-    print(run([str(NATIVE/".venv/bin/python"),"-c",code],env=env,cwd=NATIVE,timeout=20).strip())
+    print(run([str(NATIVE/".venv/bin/python"),"-c",RUNTIME_PROFILE_CHECK],env=env,cwd=NATIVE,timeout=20).strip())
     report=run([str(P.home()/".local/bin/hermes"),"mcp","test","personal_ai"],env=env,timeout=45)
     found={n for n in REQUIRED if re.search(r"(?m)^\s*"+re.escape(n)+r"\s+",report)}
     if REQUIRED-found:raise RuntimeError("Missing native MCP tools: "+", ".join(sorted(REQUIRED-found)))
@@ -82,7 +82,9 @@ def main():
     files,settings=plan(PROFILE)
     print("Configured Telegram toolsets:",", ".join(settings["platform_toolsets"]["telegram"]))
     if not args.apply:return
-    run(["systemctl","--user","is-active",SERVICE])
+    state=subprocess.run(["systemctl","--user","is-active",SERVICE],capture_output=True,text=True)
+    if state.returncode not in (0,3):raise RuntimeError("Could not determine native gateway state")
+    was_active=state.returncode==0 and state.stdout.strip()=="active"
     base=P.home()/".local/share/coneale-native-profile";base.mkdir(mode=0o700,parents=True,exist_ok=True)
     backup=P(tempfile.mkdtemp(prefix="rollback-",dir=base));before={}
     for p in files:
@@ -94,11 +96,14 @@ def main():
     try:
         for p,content in files.items():atomic(p,content.encode())
         verify()
-        restarted=True
-        run(["systemctl","--user","restart",SERVICE],timeout=45)
-        time.sleep(4)
-        run(["systemctl","--user","is-active",SERVICE])
-        print("Native routing profile applied; gateway restarted and active.",flush=True)
+        if was_active:
+            restarted=True
+            run(["systemctl","--user","restart",SERVICE],timeout=45)
+            time.sleep(4)
+            run(["systemctl","--user","is-active",SERVICE])
+            print("Native continuation profile applied; gateway restarted and active.",flush=True)
+        else:
+            print("Native continuation profile installed and verified; gateway was stopped and remains stopped.",flush=True)
     except BaseException:
         for p,content in before.items():
             if content is not None:atomic(p,content)

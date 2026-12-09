@@ -580,13 +580,13 @@ PY_HEALTH
 fi
 if [[ -n "$approved_task_id" ]]; then schedule_executor_refresh; fi
 echo 'Existing Hermes Telegram polling transport and single-click owner approvals installed.'
+phase=native-async-continuation
+native_profile_attempted=1
+runuser -u opc -- env HOME=/home/opc XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /usr/bin/python3 "$stage/deployment/oracle/install-native-worker-profile.py" --apply
 if [[ "$native_gateway_was_active" == 1 ]]; then
- phase=native-async-continuation
- native_profile_attempted=1
- runuser -u opc -- env HOME=/home/opc XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus /usr/bin/python3 "$stage/deployment/oracle/install-native-worker-profile.py" --apply
  native_user_systemctl is-active --quiet hermes-gateway-oracle.service
- echo 'Native Telegram async task continuation installed with restricted delegation, bounded status waits, auto-resume and quiet reasoning output.'
+ echo 'Native Telegram async task continuation installed, verified and restarted with bounded auto-resume and suppressed reasoning.'
 else
- echo 'Native Telegram profile not modified because the existing gateway was inactive; no task continuation claimed.'
+ echo 'Native Telegram continuation profile installed and verified; the pre-existing stopped gateway was not started, preserving Telegram polling ownership.'
 fi
 trap - ERR INT TERM

@@ -14,6 +14,22 @@ def test_merge_idempotent():
     assert "coneale-worker-routing-v3" in migrated
     assert "old routing" not in migrated
     assert migrated==m.merge_soul(migrated,guide)
+
+def test_runtime_profile_verifier_uses_installed_hermes_yaml_parser():
+    # The production Hermes venv has ruamel.yaml, but intentionally lacks
+    # PyYAML. A PyYAML import here used to skip/rollback the native profile.
+    assert "from ruamel.yaml import YAML" in m.RUNTIME_PROFILE_CHECK
+    assert "YAML(typ='safe').load" in m.RUNTIME_PROFILE_CHECK
+    assert "import yaml" not in m.RUNTIME_PROFILE_CHECK
+    compile(m.RUNTIME_PROFILE_CHECK,"<native-profile-check>","exec")
+
+def test_owner_release_always_installs_profile_without_starting_stopped_gateway():
+    installer=(ROOT/"deployment/oracle/update-owner-controls.sh").read_text()
+    install=installer.index('install-native-worker-profile.py" --apply')
+    active_branch=installer.index('if [[ "$native_gateway_was_active" == 1 ]]; then',install)
+    assert install < active_branch
+    assert "pre-existing stopped gateway was not started" in installer[active_branch:]
+
 def test_plan(tmp_path):
     p=tmp_path
     (p/"config.yaml").write_text(yaml.safe_dump({"mcp_servers":{"personal_ai":{"headers":{"Authorization":"fixture"}}},"model":{"default":"unchanged"}}))

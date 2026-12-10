@@ -61,7 +61,17 @@ class NodeAgent:
                     mem_available = int(line.split()[1])
         except Exception:
             pass
+        admin_ready=False
+        try:
+            cfg=Path("/etc/personal-ai/worker-admin-node")
+            admin_ready=(cfg.is_file() and cfg.stat().st_uid==0 and cfg.read_text().strip()==self.node_id
+                and Path("/etc/personal-ai/worker-admin-public.pem").is_file()
+                and Path("/usr/local/libexec/pai-worker-admin").is_file()
+                and bool(self.runner.execution_helper))
+        except OSError:
+            pass
         return {
+            "worker_admin_ready":admin_ready,
             "node_id": self.node_id,
             "hostname": platform.node(),
             "architecture": platform.machine(),

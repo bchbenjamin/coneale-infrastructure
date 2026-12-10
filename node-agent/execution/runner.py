@@ -33,10 +33,10 @@ class TaskRunner:
         text = bytes(buffer).decode("utf-8", errors="replace")
         return text + ("\n...[output truncated]" if truncated else "")
 
-    def _run(self, argv: list[str], timeout: int) -> dict[str, Any]:
+    def _run(self, argv: list[str], timeout: int, privileged: bool=False) -> dict[str, Any]:
         if self.execution_helper:
-            command = ["/usr/bin/sudo", "-n", self.execution_helper, "user-exec", "--", *argv]
-        elif self.require_user_helper:
+            command = ["/usr/bin/sudo", "-n", self.execution_helper, *(argv if privileged else ["user-exec", "--", *argv])]
+        elif self.require_user_helper or privileged:
             return {
                 "error": "Required user execution helper is not configured",
                 "returncode": 126,
@@ -212,6 +212,18 @@ class TaskRunner:
                 timeout,
                 bool(task.get("trusted_execution")),
             )
+        if op in {"admin_exec","package_manage"}:
+            from control_plane.worker_admin import validate_operation
+            if task.get("approved") is not True or not task.get("requires_approval"):
+                return {"error":"Package management requires independent owner approval","returncode":126}
+            try:
+                validate_operation(op,payload)
+            except ValueError as exc:
+                return {"error":str(exc),"returncode":2}
+            ticket=task.get("worker_admin_ticket")
+            if not isinstance(ticket,str) or not ticket:
+                return {"error":"Signed owner approval missing","returncode":126}
+            return self._run(["worker-admin",ticket],120,privileged=True)
         if op == "service_status":
             from node_agent.system_management.services import ServiceManager
 

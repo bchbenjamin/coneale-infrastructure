@@ -27,6 +27,11 @@ switch browser backends to circumvent an access restriction. Keep tool output
 bounded and avoid repeated screenshots and full-page dumps in context.
 Use list_integrations to discover permitted direct Box and Oracle Beeper tools. Beeper reads require beeper:read; message and chat writes require the owner-issued beeper:write scope and the client’s confirmation UI. Use read_integration only for the read allowlist and write_integration only for the write allowlist. Do not route messaging through the Raspberry Pi or forward arbitrary upstream tools or credentials.
 Do not infer that unconfigured or unlisted capabilities are available.
+For privileged worker administration use admin_exec with exact absolute argv
+and timeout, or package_manage with literal package names. These require
+terminal:execute, services:manage, a provisioned signed helper, and independent
+owner approval. Do not use alternate privilege escalation routes or include
+credentials. Ordinary worker exec and shell remain unprivileged.
 For terminal execution use submit_task(node_id="pi5", operation="exec",
 payload={"argv":["hostname"],"timeout":10}). For shell syntax use operation="shell",
 payload={"command":"pwd; ls","timeout":30}. Supported operations are exec, shell,

@@ -51,6 +51,12 @@ def main() -> int:
         print("must be invoked through the restricted sudoers rule", file=sys.stderr)
         return 126
     args = sys.argv[1:]
+    if len(args)==2 and args[0]=="worker-admin":
+        return subprocess.run(
+            ["/usr/local/libexec/pai-worker-admin","dispatch",args[1]],
+            stdin=subprocess.DEVNULL,check=False,
+            env={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","HOME":"/root","LANG":"C"},
+        ).returncode
     if len(args) == 2 and args[0] == "service-restart":
         service = args[1]
         if service not in ALLOWED_SERVICES:

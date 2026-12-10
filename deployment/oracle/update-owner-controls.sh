@@ -71,6 +71,8 @@ api_files=(
  control-plane/config.py
  control-plane/approval_policy.py
  control-plane/authorization/scopes.py
+ control-plane/package_management.py
+ control-plane/worker_admin.py
  control-plane/execution_placement.py
  control-plane/owner_maintenance.py
  control-plane/storage.py

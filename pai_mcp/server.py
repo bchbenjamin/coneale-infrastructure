@@ -156,6 +156,10 @@ def _validate_task_payload(operation: str, payload: dict[str, Any]) -> None:
         from control_plane.owner_maintenance import validate_request
         validate_request("oracle", payload)
         return
+    if operation in {"admin_exec","package_manage"}:
+        from control_plane.worker_admin import validate_operation
+        validate_operation(operation,payload)
+        return
     if operation not in {"exec", "shell", "service_status", "service_restart"}:
         raise ValueError("operation must be exec, shell, service_status or service_restart")
     if "timeout" in payload:
@@ -185,7 +189,7 @@ def _validate_task_payload(operation: str, payload: dict[str, Any]) -> None:
 @server.tool()
 def submit_task(
     node_id: str,
-    operation: Literal["exec", "shell", "service_status", "service_restart", "owner_maintenance"],
+    operation: Literal["exec", "shell", "service_status", "service_restart", "admin_exec", "package_manage", "owner_maintenance"],
     payload: dict[str, Any],
     reason: str | None = None,
     expected_consequences: str | None = None,
@@ -195,6 +199,8 @@ def submit_task(
     exec: {"argv": ["hostname"], "timeout": 10}; no shell parsing of arrays.
     shell: {"command": "pwd; ls", "timeout": 30}; for pipelines and shell syntax.
     service_status / service_restart: {"service": "example.service"}.
+    admin_exec: {"argv":["/usr/bin/id","-u"],"timeout":10}; exact root command, independently approved and signed for a provisioned worker. Never include credentials.
+    package_manage: {"action":"remove","packages":["firefox"]}; independent owner approval required; supported on provisioned Linux workers.
     Timeout is seconds (1–120). Use exact operation names; terminal:execute
     is a scope, not an operation. Poll get_task(task_id) after acceptance.
     High-impact tasks retain independent owner approval.

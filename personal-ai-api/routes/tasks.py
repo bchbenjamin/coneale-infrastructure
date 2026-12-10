@@ -66,6 +66,8 @@ def _required_scope(operation: str, requested: str | None) -> str:
         "shell": "terminal:execute",
         "service_status": "nodes:read",
         "service_restart": "services:manage",
+        "package_manage": "services:manage",
+        "admin_exec": "services:manage",
         OPERATION: "deploy:execute",
     }
     required = mapping.get(operation)
@@ -125,6 +127,16 @@ def submit_task(
         if node.get("status") != "online":
             eligible = online_execution_nodes(get_store().list_nodes())
             raise HTTPException(409, NO_WORKERS if not eligible else f"Execution node '{body.target_node}' is offline. Discover an online worker before submitting a task.")
+        if body.operation in {"admin_exec","package_manage"}:
+            from control_plane.worker_admin import validate_operation,signer_ready
+            if not ScopeValidator.has_scope(client["scopes"],"terminal:execute"):
+                raise HTTPException(403,"Worker administration also requires terminal:execute")
+            try:
+                validate_operation(body.operation,body.payload)
+            except ValueError as exc:
+                raise HTTPException(400,str(exc)) from exc
+            if not signer_ready() or node.get("metadata",{}).get("worker_admin_ready") is not True:
+                raise HTTPException(409,"Privileged worker administration is not provisioned; install the reviewed owner-managed signer and worker helper first")
         task_id = "task_" + secrets.token_hex(12)
         trusted_execution = is_trusted_execution_client(client)
         if trusted_execution:
@@ -150,6 +162,10 @@ def submit_task(
                     or set(body.payload) - {"argv", "timeout"}
                 ):
                     needs_approval = True
+        if body.operation in {"admin_exec","package_manage"}:
+            # The owner-trusted execution optimization never skips this gate.
+            needs_approval=True
+            trusted_execution=False
         if "windows" in node.get("capabilities", []):
             if body.operation not in {"exec", "shell"}:
                 raise HTTPException(400, "Unsupported Windows operation")

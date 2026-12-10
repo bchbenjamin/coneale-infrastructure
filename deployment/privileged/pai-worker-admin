@@ -1,0 +1,166 @@
+#!/usr/bin/python3
+"""Root-owned, one-shot executor for independently signed worker tasks."""
+import base64
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+CONFIG=Path("/etc/personal-ai")
+STATE=Path("/var/lib/coneale-worker-admin")
+EXECUTABLE="/usr/local/libexec/pai-worker-admin"
+TASK_ID=re.compile(r"task_[0-9a-f]{24}\Z")
+ENV={"PATH":"/usr/sbin:/usr/bin:/sbin:/bin","HOME":"/root","LANG":"C","LC_ALL":"C","DEBIAN_FRONTEND":"noninteractive"}
+
+def canonical(data):
+    return json.dumps(data,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode()
+
+def protected(path,private=False):
+    info=path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or stat.S_IMODE(info.st_mode)&(0o077 if private else 0o022):
+        raise ValueError("Unsafe root-owned worker configuration")
+    return path
+
+def verify_ticket(ticket,key,node,now=None):
+    if not isinstance(ticket,str) or not 1<=len(ticket)<=12000:
+        raise ValueError("Invalid ticket length")
+    wrapper=json.loads(base64.b64decode(ticket,altchars=b"-_",validate=True))
+    if set(wrapper)!={"claims","signature"}:raise ValueError("Invalid ticket")
+    claims=wrapper["claims"]
+    if set(claims)!={"version","task_id","node_id","operation","payload","expires"} or claims["version"]!=1 or not TASK_ID.fullmatch(claims["task_id"]) or claims["node_id"]!=node:
+        raise ValueError("Ticket target mismatch")
+    now=int(time.time()) if now is None else now
+    if type(claims["expires"]) is not int or not now<=claims["expires"]<=now+180:
+        raise ValueError("Ticket expired or invalid")
+    signature=base64.b64decode(wrapper["signature"],validate=True)
+    if len(signature)!=64:raise ValueError("Invalid signature")
+    with tempfile.TemporaryDirectory(prefix="coneale-admin-verify-") as d:
+        message=Path(d)/"claims";sig=Path(d)/"signature"
+        message.write_bytes(canonical(claims));sig.write_bytes(signature)
+        result=subprocess.run(["/usr/bin/openssl","pkeyutl","-verify","-rawin","-pubin","-inkey",str(key),"-in",str(message),"-sigfile",str(sig)],capture_output=True,timeout=5,env=ENV)
+    if result.returncode:raise ValueError("Invalid owner approval signature")
+    return claims
+
+def check(ticket):
+    key=protected(CONFIG/"worker-admin-public.pem")
+    node=protected(CONFIG/"worker-admin-node").read_text().strip()
+    return verify_ticket(ticket,key,node)
+
+def state_dir():
+    STATE.mkdir(mode=0o700,exist_ok=True)
+    info=STATE.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or stat.S_IMODE(info.st_mode)&0o077:
+        raise ValueError("Unsafe receipt directory")
+
+def receipt(task_id):
+    if not TASK_ID.fullmatch(task_id):raise ValueError("Invalid task ID")
+    return STATE/(task_id+".json")
+
+def write_receipt(path,body):
+    fd,temp=tempfile.mkstemp(dir=STATE)
+    try:
+        with os.fdopen(fd,"w") as f:
+            json.dump(body,f);f.flush();os.fsync(f.fileno())
+        os.replace(temp,path)
+    finally:
+        if os.path.exists(temp):os.unlink(temp)
+
+def claim_once(path,ticket):
+    try:fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    except FileExistsError:return False
+    with os.fdopen(fd,"w") as f:
+        json.dump({"state":"queued","ticket":ticket},f);f.flush();os.fsync(f.fileno())
+    return True
+def package_argv(payload):
+    if not isinstance(payload,dict) or set(payload)!={"action","packages"}:
+        raise ValueError("Invalid package request")
+    names=payload["packages"];action=payload["action"]
+    if action not in ("remove","install","upgrade") or not isinstance(names,list) or not 1<=len(names)<=8 or any(not isinstance(n,str) or not re.fullmatch(r"[a-z0-9][a-z0-9+.-]{1,99}",n) for n in names) or len(set(names))!=len(names):
+        raise ValueError("Invalid package request")
+    if action=="remove":
+        # Exact removal, no automatic dependency removal or purge.
+        return ["/usr/bin/dpkg","--remove","--",*names]
+    return ["/usr/bin/apt-get","-y","--no-remove",*(["--only-upgrade"] if action=="upgrade" else []),"install","--",*names]
+
+def package_result(payload):
+    argv=package_argv(payload)
+    names=payload["packages"]
+    action=payload["action"]
+    if action=="remove":
+        simulation=subprocess.run(["/usr/bin/apt-get","-s","remove","--",*names],capture_output=True,text=True,env=ENV,timeout=30)
+        if simulation.returncode or any(line.split()[1].split(":")[0] not in names for line in simulation.stdout.splitlines() if line.startswith(("Remv ","Purg "))):
+            print("Removal simulation refused an unexpected dependency change")
+            return 3
+    result=subprocess.run(argv,stdin=subprocess.DEVNULL,env=ENV)
+    if result.returncode:return result.returncode
+    for name in names:
+        query=subprocess.run(["/usr/bin/dpkg-query","-W","-f=${db:Status-Abbrev}",name],capture_output=True,text=True,env=ENV,timeout=10)
+        installed=query.returncode==0 and query.stdout.startswith("ii")
+        if installed!=(action!="remove"):
+            print("Package state verification failed")
+            return 4
+        print(name+": "+("installed" if installed else "removed"))
+    return 0
+def execute_claims(claims):
+    payload=claims["payload"]
+    if claims["operation"]=="package_manage":return package_result(payload)
+    if claims["operation"]!="admin_exec" or not isinstance(payload,dict) or set(payload)!={"argv","timeout"}:
+        raise ValueError("Unsupported operation")
+    a=payload["argv"];t=payload["timeout"]
+    if not isinstance(a,list) or not 1<=len(a)<=32 or any(not isinstance(x,str) or not x or "\x00" in x or len(x)>1000 for x in a) or not a[0].startswith("/") or type(t) is not int or not 1<=t<=110:
+        raise ValueError("Invalid command")
+    # Explicitly authorized root command; not reachable via ordinary exec/shell.
+    return subprocess.run(a,stdin=subprocess.DEVNULL,env=ENV,cwd="/",timeout=t).returncode
+
+def dispatch(ticket):
+    claims=check(ticket);task_id=claims["task_id"];path=receipt(task_id)
+    if not claim_once(path,ticket):
+        old=json.loads(protected(path,True).read_text())
+        if old["state"]=="finished":
+            print("Previously completed task; not executed again")
+            return int(old["returncode"])
+        print("Prior attempt exists; inspect receipt before any retry")
+        return 125
+    try:
+        p=subprocess.run(["/usr/bin/systemd-run","--quiet","--wait","--pipe","--collect","--unit=coneale-admin-"+task_id,"--property=Type=exec","--",EXECUTABLE,"run",task_id],stdin=subprocess.DEVNULL,env=ENV,timeout=115)
+        return p.returncode
+    except subprocess.TimeoutExpired:
+        print("Root operation may still be running; do not retry blindly")
+        return 125
+def run(task_id):
+    path=receipt(task_id)
+    row=json.loads(protected(path,True).read_text())
+    if row["state"]!="queued":raise ValueError("Receipt already consumed")
+    claims=check(row["ticket"])
+    if claims["task_id"]!=task_id:raise ValueError("Receipt mismatch")
+    # Root service is the only entry point for this mode. A durable marker
+    # prevents replay even if the service is interrupted before completion.
+    marker=STATE/(task_id+".started")
+    fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    os.close(fd)
+    write_receipt(path,{"state":"running"})
+    try:code=execute_claims(claims)
+    except subprocess.TimeoutExpired:code=124
+    except Exception:code=1
+    write_receipt(path,{"state":"finished","returncode":code})
+    return code
+
+def main():
+    import sys
+    if os.geteuid()!=0:return 126
+    os.umask(0o077)
+    state_dir()
+    try:
+        if len(sys.argv)==3 and sys.argv[1]=="dispatch":return dispatch(sys.argv[2])
+        if len(sys.argv)==3 and sys.argv[1]=="run":return run(sys.argv[2])
+    except Exception:
+        print("Worker administration request rejected or unavailable",file=sys.stderr)
+        return 126
+    return 2
+
+if __name__=="__main__":
+    raise SystemExit(main())

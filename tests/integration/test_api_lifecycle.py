@@ -107,6 +107,25 @@ def test_api_node_task_approval_and_context_lifecycle(tmp_path, monkeypatch):
             assert reported.status_code == 200
             assert reported.json()["task"]["status"] == "completed"
 
+            from control_plane import worker_admin
+            admin_payload={"target_node":"pi5","operation":"admin_exec","payload":{"argv":["/usr/bin/id","-u"],"timeout":10}}
+            assert client.post("/v1/tasks",headers=admin,json=admin_payload).status_code==409
+            monkeypatch.setattr(worker_admin,"signer_ready",lambda:True)
+            client.post("/v1/nodes/pi5/heartbeat",headers=node_headers,json={"worker_admin_ready":True})
+            root_task=client.post("/v1/tasks",headers=admin,json=admin_payload)
+            assert root_task.status_code==202,root_task.text
+            root_id=root_task.json()["task_id"]
+            assert root_task.json()["status"]=="approval_required"
+            assert client.post("/v1/nodes/pi5/tasks/next",headers=node_headers).json()["task"] is None
+            assert client.post(f"/v1/tasks/{root_id}/approve",headers=admin).status_code==403
+            owner_headers={"Authorization":f"Bearer {approval_token}"}
+            assert client.post(f"/v1/tasks/{root_id}/approve",headers=owner_headers).status_code==200
+            monkeypatch.setattr(worker_admin,"signed_ticket",lambda task:"fixture-signed-ticket")
+            root_claim=client.post("/v1/nodes/pi5/tasks/next",headers=node_headers).json()["task"]
+            assert root_claim["task_id"]==root_id and root_claim["worker_admin_ticket"]=="fixture-signed-ticket"
+            assert "worker_admin_ticket" not in client.get(f"/v1/tasks/{root_id}",headers=admin).json()
+            assert client.post(f"/v1/nodes/pi5/tasks/{root_id}/result",headers=node_headers,json={"result":{"returncode":0}}).status_code==200
+
             indexer = store.issue_token(
                 "context-indexer", "indexer", "owner", {"context:write"}
             )
